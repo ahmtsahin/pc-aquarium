@@ -181,11 +181,13 @@ Numbers, country names and the names of Windows' own programs follow the languag
 
 ## Download
 
-Get `pc-aquarium.exe` from the [latest release](../../releases/latest) and double click it.
-There is nothing to install.
+Download the zip from the [latest release](../../releases/latest), unzip it and double click
+`pc-aquarium.exe`. There is nothing to install.
 
 - **Requires** Windows 10 or 11 (64-bit) and a graphics card with Vulkan or DirectX 12.
-- The file is not code-signed, so Windows SmartScreen may ask once. Choose **More info**, then
+- **Unzip it first.** It also runs straight from inside the zip, but "start with Windows" would
+  then remember a temporary folder.
+- The exe is not code-signed, so Windows SmartScreen may ask once. Choose **More info**, then
   **Run anyway**. You can also [build it yourself](#build-from-source).
 
 ## Controls
