@@ -118,17 +118,6 @@ pub fn local_hour() -> f32 {
     t.3 as f32 + t.4 as f32 / 60.0 + t.5 as f32 / 3600.0
 }
 
-/// Windows arayüz dili Türkçe mi?
-#[cfg(windows)]
-pub fn system_is_turkish() -> bool {
-    (unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff) == 0x1f
-}
-
-#[cfg(not(windows))]
-pub fn system_is_turkish() -> bool {
-    true
-}
-
 /// Uygulama simgesi: su mavisi bir daire içinde turuncu-beyaz bir balık (RGBA, düz alfa).
 pub fn icon_rgba(size: u32) -> Vec<u8> {
     const SS: u32 = 4;
@@ -222,38 +211,10 @@ pub fn memory_mark(stage_tr: &str, stage_en: &str) {
 // Dil
 // ---------------------------------------------------------------------------
 
-/// Seçili dil: 0 = seçilmedi (Windows'un dili geçerli), 1 = Türkçe, 2 = İngilizce.
-static LANGUAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Dili seçer: `Some(true)` Türkçe, `Some(false)` İngilizce, `None` Windows'un görüntüleme dili.
-/// Uygulamanın her yeri dili buradan okur; bu yüzden seçim çalışırken de değiştirilebilir.
-pub fn set_language(choice: Option<bool>) {
-    let value = match choice {
-        Some(true) => 1,
-        Some(false) => 2,
-        None => 0,
-    };
-    LANGUAGE.store(value, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Elle seçilmiş dil; `None` ise Windows'un dili izleniyor.
-pub fn language_choice() -> Option<bool> {
-    match LANGUAGE.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => Some(true),
-        2 => Some(false),
-        _ => None,
-    }
-}
-
-/// Metinler Türkçe mi gösterilecek? Windows'un görüntüleme dili Türkçeyse Türkçe, başka her
-/// dilde İngilizce. Arayüzdeki, ileti kutularındaki ve komut satırındaki bütün metinler
-/// buna uyar.
+/// Metinler Türkçe mi? Tanılama çıktıları ve hata iletileri iki dilde yazılıdır: dil Türkçeyse
+/// Türkçe, öteki bütün dillerde İngilizce çıkar. Arayüz metinleri için bkz. `crate::lang`.
 pub fn is_turkish() -> bool {
-    match LANGUAGE.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => true,
-        2 => false,
-        _ => system_is_turkish(),
-    }
+    crate::lang::current() == crate::lang::Lang::Tr
 }
 
 pub fn pick<'a>(turkish: bool, tr: &'a str, en: &'a str) -> &'a str {
@@ -264,7 +225,7 @@ pub fn pick<'a>(turkish: bool, tr: &'a str, en: &'a str) -> &'a str {
     }
 }
 
-/// Geçerli dile göre iki metinden birini verir.
+/// Geçerli dile göre iki metinden birini verir (dil Türkçe değilse İngilizcesini).
 pub fn tr<'a>(tr: &'a str, en: &'a str) -> &'a str {
     pick(is_turkish(), tr, en)
 }
@@ -277,21 +238,6 @@ mod tests {
     fn language_picks_between_the_two_texts() {
         assert_eq!(pick(true, "Bellek", "Memory"), "Bellek");
         assert_eq!(pick(false, "Bellek", "Memory"), "Memory");
-    }
-
-    #[test]
-    fn chosen_language_overrides_windows_and_can_be_released() {
-        set_language(Some(false));
-        assert!(!is_turkish());
-        assert_eq!(tr("Bellek", "Memory"), "Memory");
-        assert_eq!(language_choice(), Some(false));
-        set_language(Some(true));
-        assert!(is_turkish());
-        assert_eq!(tr("Bellek", "Memory"), "Bellek");
-        // Seçim bırakılınca yeniden Windows'un dili geçerli olur.
-        set_language(None);
-        assert_eq!(language_choice(), None);
-        assert_eq!(is_turkish(), system_is_turkish());
     }
 
     #[test]

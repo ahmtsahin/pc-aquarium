@@ -118,7 +118,7 @@ impl FishDraw {
             .iter()
             .map(|a| {
                 let sp = &a.species;
-                let name = sp.name_en;
+                let name = crate::lang::in_lang(sp.id.name(), crate::lang::Lang::En);
                 let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(name), contents: bytemuck::cast_slice(&a.mesh.verts), usage: wgpu::BufferUsages::VERTEX });
                 let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(name), contents: bytemuck::cast_slice(&a.mesh.idx), usage: wgpu::BufferUsages::INDEX });
                 let albedo = texture_rgba8(device, &gpu.queue, name, a.tex.size, true, &a.albedo_mips);

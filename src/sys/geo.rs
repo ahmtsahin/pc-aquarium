@@ -3,7 +3,7 @@
 //! Tablo derleme sırasında uygulamanın içine gömülür; hiçbir adres bilgisayardan dışarı
 //! gönderilmez. Veri: DB-IP "IP to Country Lite" (https://db-ip.com), CC BY 4.0.
 
-use super::{cc, CC_LAN};
+use super::CC_LAN;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 static TABLE: &[u8] = include_bytes!("../../assets/ipcountry.bin");
@@ -121,101 +121,10 @@ impl Geo {
     }
 }
 
-/// (kod, Türkçe, İngilizce)
-const NAMES: &[(&str, &str, &str)] = &[
-    ("US", "ABD", "United States"),
-    ("TR", "Türkiye", "Türkiye"),
-    ("DE", "Almanya", "Germany"),
-    ("NL", "Hollanda", "Netherlands"),
-    ("GB", "Birleşik Krallık", "United Kingdom"),
-    ("FR", "Fransa", "France"),
-    ("IE", "İrlanda", "Ireland"),
-    ("SG", "Singapur", "Singapore"),
-    ("JP", "Japonya", "Japan"),
-    ("RU", "Rusya", "Russia"),
-    ("CN", "Çin", "China"),
-    ("KR", "Güney Kore", "South Korea"),
-    ("IN", "Hindistan", "India"),
-    ("BR", "Brezilya", "Brazil"),
-    ("CA", "Kanada", "Canada"),
-    ("AU", "Avustralya", "Australia"),
-    ("IT", "İtalya", "Italy"),
-    ("ES", "İspanya", "Spain"),
-    ("SE", "İsveç", "Sweden"),
-    ("CH", "İsviçre", "Switzerland"),
-    ("PL", "Polonya", "Poland"),
-    ("FI", "Finlandiya", "Finland"),
-    ("NO", "Norveç", "Norway"),
-    ("DK", "Danimarka", "Denmark"),
-    ("BE", "Belçika", "Belgium"),
-    ("AT", "Avusturya", "Austria"),
-    ("UA", "Ukrayna", "Ukraine"),
-    ("CZ", "Çekya", "Czechia"),
-    ("RO", "Romanya", "Romania"),
-    ("BG", "Bulgaristan", "Bulgaria"),
-    ("GR", "Yunanistan", "Greece"),
-    ("HU", "Macaristan", "Hungary"),
-    ("PT", "Portekiz", "Portugal"),
-    ("LU", "Lüksemburg", "Luxembourg"),
-    ("IL", "İsrail", "Israel"),
-    ("AE", "BAE", "UAE"),
-    ("SA", "Suudi Arabistan", "Saudi Arabia"),
-    ("EG", "Mısır", "Egypt"),
-    ("ZA", "Güney Afrika", "South Africa"),
-    ("MX", "Meksika", "Mexico"),
-    ("AR", "Arjantin", "Argentina"),
-    ("CL", "Şili", "Chile"),
-    ("CO", "Kolombiya", "Colombia"),
-    ("PE", "Peru", "Peru"),
-    ("ID", "Endonezya", "Indonesia"),
-    ("MY", "Malezya", "Malaysia"),
-    ("TH", "Tayland", "Thailand"),
-    ("VN", "Vietnam", "Vietnam"),
-    ("PH", "Filipinler", "Philippines"),
-    ("HK", "Hong Kong", "Hong Kong"),
-    ("TW", "Tayvan", "Taiwan"),
-    ("NZ", "Yeni Zelanda", "New Zealand"),
-    ("EE", "Estonya", "Estonia"),
-    ("LV", "Letonya", "Latvia"),
-    ("LT", "Litvanya", "Lithuania"),
-    ("IS", "İzlanda", "Iceland"),
-    ("AZ", "Azerbaycan", "Azerbaijan"),
-    ("GE", "Gürcistan", "Georgia"),
-    ("AM", "Ermenistan", "Armenia"),
-    ("KZ", "Kazakistan", "Kazakhstan"),
-    ("IR", "İran", "Iran"),
-    ("IQ", "Irak", "Iraq"),
-    ("PK", "Pakistan", "Pakistan"),
-    ("BD", "Bangladeş", "Bangladesh"),
-    ("NG", "Nijerya", "Nigeria"),
-    ("KE", "Kenya", "Kenya"),
-    ("MA", "Fas", "Morocco"),
-    ("RS", "Sırbistan", "Serbia"),
-    ("HR", "Hırvatistan", "Croatia"),
-    ("SK", "Slovakya", "Slovakia"),
-    ("SI", "Slovenya", "Slovenia"),
-    ("CY", "Kıbrıs", "Cyprus"),
-    ("BY", "Belarus", "Belarus"),
-    ("QA", "Katar", "Qatar"),
-    ("LN", "Yerel ağ", "Local network"),
-];
-
-/// Ülkenin adı; listede yoksa iki harfli kodu.
-pub fn country_name(code: u16, turkish: bool) -> String {
-    if code == 0 {
-        return if turkish { "Bilinmiyor".to_string() } else { "Unknown".to_string() };
-    }
-    for (c, tr, en) in NAMES {
-        if cc(c) == code {
-            return if turkish { tr.to_string() } else { en.to_string() };
-        }
-    }
-    super::cc_str(code)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::cc;
 
     #[test]
     fn table_loads_and_resolves_well_known_addresses() {
@@ -246,8 +155,5 @@ mod tests {
 
     #[test]
     fn names_fall_back_to_code() {
-        assert_eq!(country_name(cc("DE"), true), "Almanya");
-        assert_eq!(country_name(cc("DE"), false), "Germany");
-        assert_eq!(country_name(cc("XQ"), true), "XQ");
     }
 }

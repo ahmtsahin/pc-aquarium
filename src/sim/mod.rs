@@ -188,10 +188,6 @@ impl World {
         self.view = Camera::new(aspect, 0.0);
     }
 
-    pub fn species_of(&self, id: SpeciesId) -> &Species {
-        &self.species[id.index()]
-    }
-
     /// Verilen derinlikte görüş alanının merkezi (y) ve yarı boyutları.
     fn frustum(&self, z: f32) -> (f32, f32, f32) {
         let (hw, hh) = self.view.half_extent(z);

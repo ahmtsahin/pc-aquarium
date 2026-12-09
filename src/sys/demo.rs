@@ -186,7 +186,7 @@ impl Demo {
     pub fn step(&mut self, dt: f32) -> Snapshot {
         self.time += dt;
         let warm = self.seq > 0;
-        let turkish = super::is_turkish();
+        let lang = crate::lang::current();
         let mut entries = Vec::with_capacity(self.items.len());
         let (mut cpu_total, mut mem_total, mut procs, mut conns_total) = (1.5f32, 1200.0f32, 46u32, 0u32);
         for it in &mut self.items {
@@ -220,7 +220,7 @@ impl Demo {
             }
             let key_stem = stem(it.name);
             let svchost = key_stem == "svchost";
-            let detail = if svchost { it.service.to_string() } else { friendly(&key_stem).map(|(tr, en)| if turkish { tr } else { en }).unwrap_or("").to_string() };
+            let detail = if svchost { it.service.to_string() } else { friendly(&key_stem).map(|n| n.get(lang)).unwrap_or("").to_string() };
             cpu_total += it.cpu;
             mem_total += it.mem;
             procs += it.procs;

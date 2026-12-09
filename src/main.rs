@@ -5,9 +5,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// İki dilli metin makroları. Her biri önce Türkçe, sonra İngilizce kalıbı alır; hangisinin
-// kullanılacağını `sys::is_turkish()` (Windows'un görüntüleme dili ya da `--lang`) belirler.
-// Modüllerden önce tanımlanırlar ki bütün modüller kullanabilsin.
+// Tanılama çıktıları ve hata iletileri için iki dilli metin makroları. Her biri önce Türkçe,
+// sonra İngilizce kalıbı alır: dil Türkçeyse Türkçesi, öteki bütün dillerde İngilizcesi yazılır.
+// Arayüzün kendisi (panel, kartlar, bildirimler, simge menüsü) sekiz dildedir ve metinleri
+// `lang` modülündeki çeviri tablosundan alır. Makrolar modüllerden önce tanımlanır ki bütün
+// modüller kullanabilsin.
 
 /// Tanılama satırı (stderr).
 macro_rules! note {
@@ -35,6 +37,7 @@ mod fish;
 mod flags;
 mod gfx;
 mod hud;
+mod lang;
 mod scene;
 mod sim;
 mod sys;
@@ -42,12 +45,13 @@ mod util;
 
 use app::{Core, Options};
 use hud::Labels;
+use lang::{Lang, Msg};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use sys::screens::Choice;
 use sys::settings::{self, Settings};
-use sys::tray::{Tray, TrayCmd, F_AUTOSTART, F_DEMO, F_LANG_EN, F_LANG_TR, F_PANEL, F_SCREEN_SHIFT, F_WALLPAPER};
+use sys::tray::{Tray, TrayCmd, F_AUTOSTART, F_DEMO, F_LANG_SHIFT, F_PANEL, F_SCREEN_SHIFT, F_WALLPAPER};
 use sys::wallpaper::{self, Strategy};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -72,7 +76,7 @@ Kullanım: pc-aquarium [seçenekler]
   --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
   --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
   --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
-  --lang tr|en       Arayüz dili (verilmezse Windows'un görüntüleme dili)
+  --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse Windows'unki)
   --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
   /s                 Ekran koruyucu olarak çalış (dosyayı .scr diye kopyalayınca)
 
@@ -93,7 +97,7 @@ Usage: pc-aquarium [options]
   --hour HOUR        Fix the time of day (0-24); the system clock by default
   --fps N            Limit frames per second (30 by default as wallpaper)
   --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
-  --lang tr|en       Interface language (the Windows display language by default)
+  --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (Windows' own by default)
   --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
   /s                 Run as a screensaver (when the file is copied as .scr)
 
@@ -147,7 +151,7 @@ struct Cli {
     no_throttle: bool,
     selftest_lost: bool,
     /// Ayar dosyasındaki dil seçimi (`--lang` bunu yalnızca o çalıştırma için ezer).
-    saved_lang: Option<bool>,
+    saved_lang: Option<Lang>,
     /// Tanılama: tek karede, ısınmadan sonra dili değiştir (çalışırken geçişi sınar).
     toggle_lang: bool,
     /// Tanılama: tek karede imlecin duracağı yer (piksel).
@@ -164,12 +168,10 @@ fn parse_args() -> Result<Option<Cli>, String> {
     let saved = Settings::load();
     // Dil en başta belirlenir: ayrıştırma hataları ve yardım metni de doğru dilde çıksın.
     // Sıra: `--lang`, yoksa uygulamada seçilip kaydedilen dil, o da yoksa Windows'un dili.
-    sys::set_language(saved.lang);
+    lang::set(saved.lang);
     if let Some(i) = args.iter().position(|a| a.eq_ignore_ascii_case("--lang")) {
-        match args.get(i + 1).map(|v| v.to_lowercase()).as_deref() {
-            Some("tr") => sys::set_language(Some(true)),
-            Some("en") => sys::set_language(Some(false)),
-            _ => {}
+        if let Some(l) = args.get(i + 1).and_then(|v| Lang::from_code(v)) {
+            lang::set(Some(l));
         }
     }
     let mut cli = Cli {
@@ -229,12 +231,11 @@ fn parse_args() -> Result<Option<Cli>, String> {
                 }
             }
             "--lang" => {
-                let v = value("--lang")?.to_lowercase();
-                match v.as_str() {
-                    "tr" => sys::set_language(Some(true)),
-                    "en" => sys::set_language(Some(false)),
-                    _ => return Err(text2!("--lang: 'tr' ya da 'en' bekleniyordu, '{}' geldi", "--lang: expected 'tr' or 'en', got '{}'", v)),
-                };
+                let v = value("--lang")?;
+                match Lang::from_code(&v) {
+                    Some(l) => lang::set(Some(l)),
+                    None => return Err(text2!("--lang: şunlardan biri bekleniyordu: {}; '{}' geldi", "--lang: expected one of {}; got '{}'", lang::ALL.map(|l| l.code()).join(", "), v)),
+                }
             }
             "--hour" => {
                 cli.opts.hour = Some(number(value("--hour")?, "--hour")?.rem_euclid(24.0));
@@ -280,7 +281,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
                         "{}: {} | konum {},{} | {}",
                         "{}: {} | at {},{} | {}",
                         i + 1,
-                        sys::screens::describe(&screens, i, sys::is_turkish()),
+                        sys::screens::describe(&screens, i, lang::current()),
                         sc.x,
                         sc.y,
                         if covered[i] { sys::tr("bir pencereyle kaplı", "covered by a window") } else { sys::tr("masaüstü görünüyor", "desktop visible") }
@@ -608,7 +609,7 @@ fn run_shot(cli: &Cli, out: &str) -> Result<(), String> {
     }
     if cli.toggle_lang {
         // Çalışırken dil değiştirme: metinler hemen, program adları ilk veriyle yenilenmeli.
-        sys::set_language(Some(!sys::is_turkish()));
+        lang::set(Some(if lang::current() == Lang::Tr { Lang::En } else { Lang::Tr }));
         core.language_changed();
         let until = Instant::now() + Duration::from_millis(if cli.opts.demo { 0 } else { 2600 });
         loop {
@@ -961,14 +962,14 @@ impl App {
         }
         // Seçim şu an görünen pencereyi değiştirmediyse nerede geçerli olacağı da söylenir.
         let later = self.mode == Mode::Window || (self.mode != Mode::Wallpaper && choice == Choice::All);
-        let name = sys::screens::choice_name(&screens, choice, sys::is_turkish());
+        let name = sys::screens::choice_name(&screens, choice, lang::current());
         if let Some(core) = &mut self.core {
             let text = if screens.len() < 2 {
-                core.hud.tr("Tek ekran bağlı", "Only one screen is connected").to_string()
+                core.hud.t(Msg::OneScreenOnly).to_string()
             } else if later {
-                format!("{} {} {}", core.hud.tr("Ekran:", "Screen:"), name, core.hud.tr("(duvar kâğıdı modunda)", "(in wallpaper mode)"))
+                lang::fill(core.hud.t(Msg::ScreenIsLater), &[&name])
             } else {
-                format!("{} {}", core.hud.tr("Ekran:", "Screen:"), name)
+                lang::fill(core.hud.t(Msg::ScreenIs), &[&name])
             };
             core.hud.say(text);
         }
@@ -1043,11 +1044,7 @@ impl App {
         if settings::autostart_enabled() {
             f |= F_AUTOSTART;
         }
-        match sys::language_choice() {
-            Some(true) => f |= F_LANG_TR,
-            Some(false) => f |= F_LANG_EN,
-            None => {}
-        }
+        f |= (lang::choice_code() as u32) << F_LANG_SHIFT;
         f |= (self.screen.code() as u32) << F_SCREEN_SHIFT;
         self.tray_flags.store(f, Ordering::Relaxed);
     }
@@ -1060,13 +1057,9 @@ impl App {
             TrayCmd::Screenshot => self.screenshot(),
             TrayCmd::Screen(code) => self.set_screen(el, Choice::from_code(code)),
             TrayCmd::DisplaysChanged => self.displays_changed(el),
-            TrayCmd::LangAuto | TrayCmd::LangTr | TrayCmd::LangEn => {
-                let choice = match cmd {
-                    TrayCmd::LangTr => Some(true),
-                    TrayCmd::LangEn => Some(false),
-                    _ => None,
-                };
-                sys::set_language(choice);
+            TrayCmd::Language(code) => {
+                let choice = lang::choice_from_code(code);
+                lang::set(choice);
                 self.cli.saved_lang = choice;
                 if let Some(core) = &mut self.core {
                     core.language_changed();
@@ -1078,8 +1071,8 @@ impl App {
                 let result = settings::set_autostart(on);
                 if let Some(core) = &mut self.core {
                     let text = match result {
-                        Ok(()) if on => core.hud.tr("Windows açılınca duvar kâğıdı olarak başlayacak", "Will start as wallpaper with Windows").to_string(),
-                        Ok(()) => core.hud.tr("Açılışta başlatma kapatıldı", "Autostart turned off").to_string(),
+                        Ok(()) if on => core.hud.t(Msg::AutostartOn).to_string(),
+                        Ok(()) => core.hud.t(Msg::AutostartOff).to_string(),
                         Err(e) => e,
                     };
                     core.hud.say(text);
@@ -1091,7 +1084,7 @@ impl App {
                         TrayCmd::Labels => core.hud.cycle_labels(),
                         TrayCmd::Panel => {
                             core.hud.panel = !core.hud.panel;
-                            let text = if core.hud.panel { core.hud.tr("Panel: açık", "Panel: on") } else { core.hud.tr("Panel: kapalı", "Panel: off") };
+                            let text = core.hud.t(if core.hud.panel { Msg::PanelOn } else { Msg::PanelOff });
                             core.hud.say(text.to_string());
                         }
                         TrayCmd::TimeOfDay => core.cycle_time(),
@@ -1116,8 +1109,8 @@ impl App {
         // Bildirimler ve imleç kartı görüntüye girmesin diye kare yeniden çizilir.
         let (w, h, img) = core.shot();
         let text = match gfx::renderer::save_png(&path, w, h, &img) {
-            Ok(()) => format!("{} {}", core.hud.tr("Kaydedildi:", "Saved:"), path.display()),
-            Err(e) => format!("{} {e}", core.hud.tr("Kaydedilemedi:", "Could not save:")),
+            Ok(()) => lang::fill(core.hud.t(Msg::Saved), &[&path.display().to_string()]),
+            Err(e) => lang::fill(core.hud.t(Msg::NotSaved), &[&e.to_string()]),
         };
         core.hud.say(text);
     }
@@ -1633,8 +1626,8 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                             self.command(el, TrayCmd::Screen(next.code()));
                         }
-                        // Dil: Türkçe ile İngilizce arasında geçiş (Windows diline dönüş simge menüsünde).
-                        "g" => self.command(el, if sys::is_turkish() { TrayCmd::LangEn } else { TrayCmd::LangTr }),
+                        // Dil: sıradaki dile geçer (Windows'un diline dönüş simge menüsündedir).
+                        "g" => self.command(el, TrayCmd::Language(lang::current().next().index() as u8 + 1)),
                         "q" => el.exit(),
                         "?" => {
                             if let Some(core) = &mut self.core {

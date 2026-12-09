@@ -4,6 +4,7 @@
 //! Windows'un hizmet barındırıcıları (svchost) ise tek tek sürü üyesi olur.
 
 use super::geo::Geo;
+use crate::lang::{Lang, Msg};
 use super::{Category, ProcEntry, Snapshot};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -71,8 +72,25 @@ pub fn categorize(n: &str) -> Category {
 }
 
 /// Bilinen programların okunaklı adı: (Türkçe, İngilizce).
-pub fn friendly(n: &str) -> Option<(&'static str, &'static str)> {
-    let both = |s: &'static str| Some((s, s));
+/// Bir programın okunaklı adı: ya her dilde aynıdır ya da çeviri tablosundan gelir.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Name {
+    Fixed(&'static str),
+    Text(Msg),
+}
+
+impl Name {
+    pub fn get(self, lang: Lang) -> &'static str {
+        match self {
+            Name::Fixed(s) => s,
+            Name::Text(m) => crate::lang::in_lang(m, lang),
+        }
+    }
+}
+
+pub fn friendly(n: &str) -> Option<Name> {
+    let both = |s: &'static str| Some(Name::Fixed(s));
+    let text = |m: Msg| Some(Name::Text(m));
     match n {
         "chrome" => both("Google Chrome"),
         "msedge" => both("Microsoft Edge"),
@@ -82,31 +100,31 @@ pub fn friendly(n: &str) -> Option<(&'static str, &'static str)> {
         "vivaldi" => both("Vivaldi"),
         "msedgewebview2" => both("Edge WebView2"),
         "msmpeng" | "mpdefendercoreservice" => both("Windows Defender"),
-        "nissrv" => Some(("Defender ağ denetimi", "Defender network inspection")),
-        "securityhealthservice" | "securityhealthsystray" => Some(("Windows Güvenliği", "Windows Security")),
+        "nissrv" => text(Msg::ProgDefenderNetwork),
+        "securityhealthservice" | "securityhealthsystray" => text(Msg::ProgWindowsSecurity),
         "smartscreen" => both("SmartScreen"),
-        "explorer" => Some(("Windows Gezgini", "Windows Explorer")),
-        "dwm" => Some(("Masaüstü Pencere Yöneticisi", "Desktop Window Manager")),
-        "system" => Some(("Windows çekirdeği", "Windows kernel")),
-        "registry" => Some(("Kayıt Defteri", "Registry")),
-        "memory compression" | "memcompression" => Some(("Bellek sıkıştırma", "Memory compression")),
-        "lsass" => Some(("Kimlik doğrulama (LSASS)", "Authentication (LSASS)")),
-        "services" => Some(("Hizmet denetçisi", "Service control manager")),
-        "csrss" => Some(("Windows alt sistemi", "Windows subsystem")),
-        "winlogon" => Some(("Oturum açma", "Windows logon")),
-        "audiodg" => Some(("Ses motoru", "Audio engine")),
-        "searchhost" | "searchindexer" => Some(("Windows Arama", "Windows Search")),
-        "taskmgr" => Some(("Görev Yöneticisi", "Task Manager")),
+        "explorer" => text(Msg::ProgExplorer),
+        "dwm" => text(Msg::ProgWindowManager),
+        "system" => text(Msg::ProgKernel),
+        "registry" => text(Msg::ProgRegistry),
+        "memory compression" | "memcompression" => text(Msg::ProgMemoryCompression),
+        "lsass" => text(Msg::ProgAuthentication),
+        "services" => text(Msg::ProgServiceControl),
+        "csrss" => text(Msg::ProgSubsystem),
+        "winlogon" => text(Msg::ProgLogon),
+        "audiodg" => text(Msg::ProgAudioEngine),
+        "searchhost" | "searchindexer" => text(Msg::ProgSearch),
+        "taskmgr" => text(Msg::ProgTaskManager),
         "code" => both("Visual Studio Code"),
         "devenv" => both("Visual Studio"),
         "windowsterminal" => both("Windows Terminal"),
         "powershell" | "pwsh" => both("PowerShell"),
-        "cmd" => Some(("Komut İstemi", "Command Prompt")),
-        "conhost" | "openconsole" => Some(("Konsol penceresi", "Console host")),
+        "cmd" => text(Msg::ProgCommandPrompt),
+        "conhost" | "openconsole" => text(Msg::ProgConsoleHost),
         "node" => both("Node.js"),
         "python" | "pythonw" | "python3" => both("Python"),
         "java" | "javaw" => both("Java"),
-        "vmmem" | "vmmemwsl" => Some(("Sanal makine (WSL)", "Virtual machine (WSL)")),
+        "vmmem" | "vmmemwsl" => text(Msg::ProgVirtualMachine),
         "docker desktop" | "com.docker.backend" | "dockerd" => both("Docker"),
         "chatgpt" => both("ChatGPT"),
         "copilotapp" | "copilot" => both("Copilot"),
@@ -131,11 +149,11 @@ pub fn friendly(n: &str) -> Option<(&'static str, &'static str)> {
         "powerpnt" => both("PowerPoint"),
         "onenote" => both("OneNote"),
         "onedrive" => both("OneDrive"),
-        "notepad" => Some(("Not Defteri", "Notepad")),
+        "notepad" => text(Msg::ProgNotepad),
         "mspaint" => both("Paint"),
         "blender" => both("Blender"),
         "photoshop" => both("Photoshop"),
-        "pc-aquarium" => Some(("PC Aquarium (bu uygulama)", "PC Aquarium (this app)")),
+        "pc-aquarium" => text(Msg::ProgThisApp),
         _ => None,
     }
 }
@@ -289,12 +307,12 @@ impl Sampler {
         }
 
         // Okunaklı adlar her ölçümde geçerli dile göre seçilir: dil değişince adlar da değişir.
-        let turkish = super::is_turkish();
+        let lang = crate::lang::current();
         let mut solo: Vec<ProcEntry> = groups
             .into_iter()
             .map(|(key, g)| {
                 let (conns, countries, fresh) = net_of(&g.pids);
-                let detail = friendly(&key).map(|(tr, en)| if turkish { tr } else { en }).unwrap_or("").to_string();
+                let detail = friendly(&key).map(|n| n.get(lang)).unwrap_or("").to_string();
                 ProcEntry { category: categorize(&key), key, name: g.name, detail, school: false, mem_mb: g.mem as f32 / 1048576.0, cpu: g.cpu, procs: g.procs, pid: g.top_pid, conns, countries, fresh }
             })
             .collect();

@@ -158,13 +158,23 @@ notices stay on your main screen.
   <img src="media/two-screens.jpg" width="100%" alt="The full 3840×1084 frame spanning two screens">
 </p>
 
+### It speaks your language
+
+Eight languages: English, Turkish, German, French, Spanish, Italian, Portuguese and Russian.
+It starts in your Windows display language when that is one of them, and in English otherwise.
+You can switch at any time from the tray menu or with <kbd>G</kbd>, and it remembers your choice.
+Numbers, country names and the names of Windows' own programs follow the language too.
+
+<p align="center">
+  <img src="media/languages.jpg" width="100%" alt="The system panel in eight languages">
+</p>
+
 ### And the small things
 
 - Name labels for the big fish, for every fish, or for none.
 - **Demo mode** swaps your real program list for sample data, handy for screenshots. Every image
   on this page was made that way.
 - Press <kbd>S</kbd> to save a clean screenshot to `Pictures\PC Aquarium`.
-- English and Turkish. It follows the Windows display language and can be switched any time.
 - Your choices are remembered between runs.
 - If the graphics card cannot keep up it lowers its own render resolution, and it restarts
   itself after a driver reset.
@@ -190,7 +200,7 @@ There is nothing to install.
 | <kbd>T</kbd> | Time of day: your clock / morning / noon / sunset / night |
 | <kbd>D</kbd> | Demo data |
 | <kbd>S</kbd> or <kbd>F12</kbd> | Save a screenshot |
-| <kbd>G</kbd> | Language: English / Turkish |
+| <kbd>G</kbd> | Next language |
 | <kbd>Esc</kbd> | Quit |
 
 **Mouse:** left click feeds, right click startles, hovering shows details.
@@ -215,7 +225,7 @@ data, screenshot, language, start with Windows, quit.
 | `--hour 0-24` | Fix the time of day |
 | `--fps N` | Frame cap (30 by default as wallpaper), snapped to a divisor of the refresh rate |
 | `--scale 0.3-1` | Scene render scale; lower it on slow graphics cards |
-| `--lang tr\|en` | Interface language; the Windows display language by default |
+| `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your Windows display language by default |
 | `--shot file.png` | Render one frame without opening a window (`--size 1920x1080`, `--warm seconds`) |
 | `/s` | Run as a screensaver |
 
@@ -241,7 +251,7 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 13,000 lines, plus about 1,000 lines of WGSL shaders |
+| **Language** | Rust, about 13,400 lines, plus about 1,000 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan or DirectX 12: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
@@ -249,7 +259,8 @@ starts. The only data it carries is the IP-to-country table.
 | **Windows integration** | [`windows-sys`](https://crates.io/crates/windows-sys): the desktop wallpaper layer, tray icon, multi-monitor layout, DWM-locked frame pacing |
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
-| **Tests** | 46 unit tests, from fish behaviour to the tray menu |
+| **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
+| **Tests** | 52 unit tests, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 
@@ -290,13 +301,15 @@ src/
 ├── gfx/             wgpu renderer, WGSL shaders, text and interface painter
 ├── hud.rs           panel, info cards, labels, notices
 ├── flags.rs         the flags, drawn in code
+├── lang.rs          the eight interface languages and their translation table
 └── sys/             processes, connections, countries, settings, tray icon,
                      wallpaper layer, screens, refresh-locked timing
 tools/make_media.py  renders the pictures and clips on this page
 tools/release.ps1    builds the exe for publishing, without local paths in it
 ```
 
-Comments in the source are in Turkish. The interface is in English and Turkish.
+Comments in the source are in Turkish. Error messages and command line output are in English
+(and Turkish); everything you see in the aquarium itself comes in all eight languages.
 
 </details>
 

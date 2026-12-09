@@ -41,7 +41,7 @@ bilgisi görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları 
 | `T` | Günün saati: bilgisayarın saati / sabah / öğle / gün batımı / gece |
 | `D` | Demo verisi (kendi program listeni göstermeden ekran görüntüsü almak için) |
 | `S` / `F12` | Görüntüyü `Resimler\PC Aquarium` klasörüne kaydeder |
-| `G` | Dil: Türkçe / English |
+| `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 
 Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
@@ -79,19 +79,25 @@ gündüzden geceye döner.
 | `--hour 0-24` | Günün saatini sabitler |
 | `--fps N` | Kare sınırı (duvar kâğıdında varsayılan 30); ekranın yenileme hızının tam bölenine oturtulur |
 | `--scale 0.3-1` | Sahne çizim ölçeği; yavaş ekran kartlarında düşür (yetişemezse kendisi de düşürür) |
-| `--lang tr\|en` | Arayüz dili; verilmezse Windows'un görüntüleme dili |
+| `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse Windows'un görüntüleme dili |
 | `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
 | `/s` | Ekran koruyucu: dosyayı `pc-aquarium.scr` adıyla kopyalayıp sağ tık → Yükle |
 
 ## Dil
 
-Bütün metinler (panel, bilgi kartı, bildirimler, simge menüsü, ileti kutuları, komut satırı çıktısı)
-Windows'un görüntüleme diline uyar: Windows Türkçeyse Türkçe, başka her dilde İngilizce.
+Arayüz sekiz dildedir: İngilizce, Türkçe, Almanca, Fransızca, İspanyolca, İtalyanca, Portekizce ve
+Rusça. Windows'un görüntüleme dili bunlardan biriyse o dilde, değilse İngilizce açılır. Panel,
+bilgi kartları, bildirimler, simge menüsü, ülke adları ve Windows'un kendi programlarının adları
+seçili dilde yazılır; sayılar da dile uyar (`2,70 GB` / `2.70 GB`).
 
-Dil çalışırken de değiştirilebilir: `G` tuşu Türkçe ile İngilizce arasında geçer; bildirim alanındaki
-simgenin menüsünde "Windows'un dili / Türkçe / English" seçenekleri vardır. Seçim hatırlanır
-(`%APPDATA%\PC Aquarium\settings.txt`). Yalnızca tek çalıştırma için `--lang tr` ya da `--lang en`
-kullanılabilir. Sayılar da dile göre yazılır (`2,70 GB` / `2.70 GB`).
+![Sekiz dilde panel](media/languages.jpg)
+
+Dil çalışırken de değiştirilebilir: `G` tuşu sıradaki dile geçer; bildirim alanındaki simgenin
+menüsündeki **Dil** alt menüsünde bütün diller ve "Windows'un dili" seçeneği vardır. Seçim hatırlanır
+(`%APPDATA%\PC Aquarium\settings.txt`). Yalnızca tek çalıştırma için `--lang de` gibi bir seçenek
+kullanılabilir (`en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`).
+
+Hata iletileri ve komut satırı çıktıları Türkçede Türkçe, öteki dillerde İngilizcedir.
 
 ## Gizlilik
 

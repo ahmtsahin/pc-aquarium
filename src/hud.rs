@@ -5,7 +5,7 @@ use crate::flags::FlagAtlas;
 use crate::gfx::ui::{rgba, Color, Painter};
 use crate::scene::Camera;
 use crate::sim::{Fish, State, World};
-use crate::sys::geo::country_name;
+use crate::lang::{self, country_name, Lang, Msg};
 use crate::sys::{Category, Snapshot};
 use glam::Vec3;
 
@@ -83,7 +83,8 @@ pub fn programs_for(snap: &Snapshot, code: u16) -> Vec<(String, u32)> {
 }
 
 pub struct Hud {
-    pub turkish: bool,
+    /// Metinlerin yazıldığı dil (her güncellemede geçerli dilden alınır).
+    pub lang: Lang,
     pub labels: Labels,
     pub panel: bool,
     /// Yardım satırının ekranda kalacağı süre (sn).
@@ -167,40 +168,27 @@ fn load_color(frac: f32) -> Color {
 
 impl Hud {
     pub fn new() -> Hud {
-        Hud { turkish: crate::sys::is_turkish(), labels: Labels::Big, panel: true, help: 14.0, toasts: Vec::new(), notice: None, panel_rect: None, flag_hover: None, card_rect: None }
+        Hud { lang: lang::current(), labels: Labels::Big, panel: true, help: 14.0, toasts: Vec::new(), notice: None, panel_rect: None, flag_hover: None, card_rect: None }
     }
 
-    pub fn tr(&self, tr: &'static str, en: &'static str) -> &'static str {
-        if self.turkish {
-            tr
-        } else {
-            en
-        }
+    /// Metnin panelin dilindeki karşılığı.
+    pub fn t(&self, msg: Msg) -> &'static str {
+        lang::in_lang(msg, self.lang)
     }
 
     pub fn num(&self, x: f32, decimals: usize) -> String {
-        let s = format!("{:.*}", decimals, x);
-        if self.turkish {
-            s.replace('.', ",")
-        } else {
-            s
-        }
+        lang::number(self.lang, x, decimals)
     }
 
     pub fn pct(&self, x: f32) -> String {
-        let d = if x < 10.0 { 1 } else { 0 };
-        if self.turkish {
-            format!("%{}", self.num(x, d))
-        } else {
-            format!("{}%", self.num(x, d))
-        }
+        lang::percent(self.lang, x)
     }
 
     pub fn mem(&self, mb: f32) -> String {
         if mb >= 1024.0 {
-            format!("{} GB", self.num(mb / 1024.0, 2))
+            format!("{} {}", self.num(mb / 1024.0, 2), self.t(Msg::UnitGb))
         } else {
-            format!("{} MB", self.num(mb, 0))
+            format!("{} {}", self.num(mb, 0), self.t(Msg::UnitMb))
         }
     }
 
@@ -222,16 +210,16 @@ impl Hud {
             Labels::Off => Labels::Big,
         };
         let text = match self.labels {
-            Labels::Big => self.tr("Etiketler: büyük balıklar", "Labels: big fish"),
-            Labels::All => self.tr("Etiketler: hepsi", "Labels: all"),
-            Labels::Off => self.tr("Etiketler: kapalı", "Labels: off"),
+            Labels::Big => self.t(Msg::LabelsBig),
+            Labels::All => self.t(Msg::LabelsAll),
+            Labels::Off => self.t(Msg::LabelsOff),
         };
         self.say(text.to_string());
     }
 
     pub fn update(&mut self, dt: f32) {
         // Dil çalışırken değişebilir (simge menüsü ya da G tuşu).
-        self.turkish = crate::sys::is_turkish();
+        self.lang = lang::current();
         self.help = (self.help - dt).max(0.0);
         for t in &mut self.toasts {
             t.age += dt;
@@ -391,11 +379,11 @@ impl Hud {
         let (pad, small, big, tiny) = (14.0 * s, 12.5 * s, 14.5 * s, 11.0 * s);
         let row = p.line_height(small) + 3.0 * s;
         let head = 26.0 * s;
-        let name = country_name(code, self.turkish);
-        let count_text = if self.turkish { format!("{total} bağlantı") } else { format!("{total} connections") };
+        let name = country_name(code, self.lang);
+        let count_text = lang::fill(self.t(Msg::ConnectionCount), &[&total.to_string()]);
         let rows = list.len().min(9);
         let extra = list.len() - rows;
-        let hint = self.tr("Bu balıkların adları akvaryumda yazıyor", "These fish are labelled in the tank");
+        let hint = self.t(Msg::LabelledHint);
 
         let mut inner = head + 8.0 * s + p.measure(big, true, &name) + 16.0 * s + p.measure(small, false, &count_text);
         for (n, c) in list.iter().take(rows) {
@@ -428,7 +416,7 @@ impl Hud {
             cy += row;
         }
         if extra > 0 {
-            let more = if self.turkish { format!("+{extra} program daha") } else { format!("+{extra} more programs") };
+            let more = lang::fill(self.t(Msg::MorePrograms), &[&extra.to_string()]);
             p.text(x + pad, cy, small, false, rgba(DIM, 0.9), &more);
             cy += row;
         }
@@ -445,8 +433,8 @@ impl Hud {
         let row = size.max(p.line_height(small)) + 5.0 * s;
         let rows = rest.len().min(10);
         let extra = rest.len() - rows;
-        let title = self.tr("Öteki ülkeler", "Other countries");
-        let names: Vec<String> = rest.iter().take(rows).map(|c| country_name(c.0, self.turkish)).collect();
+        let title = self.t(Msg::OtherCountries);
+        let names: Vec<String> = rest.iter().take(rows).map(|c| country_name(c.0, self.lang)).collect();
 
         let mut inner = p.measure(big, true, title);
         for (name, c) in names.iter().zip(rest) {
@@ -474,7 +462,7 @@ impl Hud {
             cy += row;
         }
         if extra > 0 {
-            let more = if self.turkish { format!("+{extra} ülke daha") } else { format!("+{extra} more countries") };
+            let more = lang::fill(self.t(Msg::MoreCountries), &[&extra.to_string()]);
             p.text(x + pad, cy, small, false, rgba(DIM, 0.9), &more);
         }
         [x, y, w, h]
@@ -483,17 +471,19 @@ impl Hud {
     /// Panelin en alt satırı: süreç, balık ve bağlantı sayıları.
     fn stats_line(&self, v: &View) -> String {
         let snap = &v.world.snapshot;
-        if self.turkish {
-            format!("{} süreç  ·  {} balık  ·  {} bağlantı", snap.proc_count, v.world.fish.len(), snap.conn_count)
-        } else {
-            format!("{} processes  ·  {} fish  ·  {} connections", snap.proc_count, v.world.fish.len(), snap.conn_count)
-        }
+        lang::fill(self.t(Msg::StatsLine), &[&snap.proc_count.to_string(), &v.world.fish.len().to_string(), &snap.conn_count.to_string()])
     }
 
     /// Panelin genişliği: en uzun satırı (dile ve sayılara göre değişir) sığdıracak kadar.
     fn panel_width(&self, p: &mut Painter, v: &View) -> f32 {
         let s = v.scale;
-        (272.0 * s).max(p.measure(11.5 * s, false, &self.stats_line(v)) + 30.0 * s)
+        // Üst satır da sığmalı: başlık, (varsa) demo imi ve saat ya da gün adı. Uzun yazan dillerde
+        // ("Sonnenuntergang", "Coucher du soleil") panel buna göre genişler.
+        let small = 12.5 * s;
+        let clock = if v.tod.is_empty() { "00:00" } else { v.tod };
+        let tag = if v.demo { p.measure(10.5 * s, true, self.t(Msg::Demo)) + 32.0 * s } else { 0.0 };
+        let head = p.measure(small, true, self.t(Msg::Aquarium)) + tag + p.measure(small, false, clock) + 22.0 * s;
+        (272.0 * s).max(p.measure(11.5 * s, false, &self.stats_line(v)) + 30.0 * s).max(head + 30.0 * s)
     }
 
     fn draw_panel(&mut self, p: &mut Painter, flags: &mut FlagAtlas, v: &View) {
@@ -513,7 +503,7 @@ impl Hud {
         card(p, x, y, pw, ph, s);
 
         let mut cy = y + pad - 2.0 * s;
-        p.text(x + pad, cy, small, true, rgba(ACCENT, 0.98), self.tr("AKVARYUM", "AQUARIUM"));
+        p.text(x + pad, cy, small, true, rgba(ACCENT, 0.98), self.t(Msg::Aquarium));
         let clock = if v.tod.is_empty() {
             let m = (v.hour * 60.0).round() as i32;
             format!("{:02}:{:02}", (m / 60).rem_euclid(24), m.rem_euclid(60))
@@ -523,7 +513,7 @@ impl Hud {
         let cw = p.measure(small, false, &clock);
         p.text(x + pw - pad - cw, cy, small, false, rgba(DIM, 0.95), &clock);
         if v.demo {
-            let tag = "DEMO";
+            let tag = self.t(Msg::Demo);
             let tw = p.measure(10.5 * s, true, tag);
             let tx = x + pw - pad - cw - tw - 20.0 * s;
             p.rect(tx - 6.0 * s, cy + 1.0 * s, tw + 12.0 * s, row - 2.0 * s, 6.0 * s, rgba(WARM, 0.9));
@@ -533,15 +523,15 @@ impl Hud {
 
         let cpu = snap.cpu_total / 100.0;
         let value = self.pct(snap.cpu_total);
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.tr("İşlemci", "CPU"));
+        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Cpu));
         let vw = p.measure(small, true, &value);
         p.text(x + pw - pad - vw, cy, small, true, rgba(WHITE, 0.97), &value);
         bar(p, x + pad, cy + row + 1.0 * s, inner, 4.0 * s, cpu, load_color(cpu));
         cy += row + 10.0 * s;
 
         let ram = if snap.mem_total_gb > 0.0 { snap.mem_used_gb / snap.mem_total_gb } else { 0.0 };
-        let value = format!("{} / {} GB", self.num(snap.mem_used_gb, 1), self.num(snap.mem_total_gb, 1));
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.tr("Bellek", "Memory"));
+        let value = format!("{} / {} {}", self.num(snap.mem_used_gb, 1), self.num(snap.mem_total_gb, 1), self.t(Msg::UnitGb));
+        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Memory));
         let vw = p.measure(small, true, &value);
         p.text(x + pw - pad - vw, cy, small, true, rgba(WHITE, 0.97), &value);
         bar(p, x + pad, cy + row + 1.0 * s, inner, 4.0 * s, ram, load_color(ram));
@@ -582,21 +572,20 @@ impl Hud {
         let Some(f) = v.world.fish_by_id(id) else { return };
         let s = v.scale;
         let e = &f.info;
-        let sp = v.world.species_of(f.species);
 
         let title = Self::title_of(f).to_string();
         let mut sub = e.name.clone();
         if e.category == Category::SystemHost {
             sub.push_str(&format!("  ·  PID {}", e.pid));
         } else if e.procs > 1 {
-            sub.push_str(&format!("  ·  {} {}", e.procs, self.tr("süreç", "processes")));
+            sub.push_str(&format!("  ·  {}", lang::fill(self.t(Msg::ProcessCount), &[&e.procs.to_string()])));
         }
-        sub.push_str(&format!("  ·  {}", self.tr(sp.name_tr, sp.name_en)));
+        sub.push_str(&format!("  ·  {}", self.t(f.species.name())));
 
         let (big, small) = (16.5 * s, 12.5 * s);
         let pad = 14.0 * s;
         let row = p.line_height(small);
-        let label_w = p.measure(small, false, self.tr("Bağlantı", "Connections")).max(p.measure(small, false, self.tr("İşlemci", "CPU"))) + 16.0 * s;
+        let label_w = [Msg::Connections, Msg::Cpu, Msg::Memory].into_iter().map(|m| p.measure(small, false, self.t(m))).fold(0.0f32, f32::max) + 16.0 * s;
         let width = (p.measure(big, true, &title)).max(p.measure(small, false, &sub)).max(label_w + 150.0 * s).max(236.0 * s) + pad * 2.0;
         let flags_h = if e.countries.is_empty() { 0.0 } else { 24.0 * s + 8.0 * s };
         let names_h = if e.countries.is_empty() { 0.0 } else { row };
@@ -629,20 +618,20 @@ impl Hud {
         let value_x = x + pad + label_w;
         let total = v.world.snapshot.mem_total_gb * 1024.0;
         let share = if total > 0.0 { e.mem_mb / total * 100.0 } else { 0.0 };
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.tr("Bellek", "Memory"));
+        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Memory));
         let w1 = p.text(value_x, cy, small, true, rgba(WHITE, 0.98), &self.mem(e.mem_mb));
         p.text(value_x + w1 + 8.0 * s, cy, small, false, rgba(DIM, 0.9), &self.pct(share));
         cy += row + 5.0 * s;
 
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.tr("İşlemci", "CPU"));
+        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Cpu));
         let w1 = p.text(value_x, cy, small, true, rgba(WHITE, 0.98), &self.pct(e.cpu));
         let bx = value_x + w1.max(42.0 * s) + 10.0 * s;
         let frac = e.cpu / 100.0;
         bar(p, bx, cy + row * 0.5 - 2.0 * s, (x + width - pad - bx).max(20.0), 4.0 * s, frac.sqrt(), load_color(frac * 2.0));
         cy += row + 5.0 * s;
 
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.tr("Bağlantı", "Connections"));
-        let conns = if e.conns == 0 { self.tr("yok", "none").to_string() } else { e.conns.to_string() };
+        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Connections));
+        let conns = if e.conns == 0 { self.t(Msg::NoConnections).to_string() } else { e.conns.to_string() };
         p.text(value_x, cy, small, true, rgba(WHITE, if e.conns == 0 { 0.6 } else { 0.98 }), &conns);
         cy += row + 5.0 * s + 3.0 * s;
 
@@ -651,7 +640,7 @@ impl Hud {
             self.flag_draw(p, flags, &items, cy, 24.0 * s, s, None);
             cy += 24.0 * s + 6.0 * s;
             // En çok bağlanılan ülkelerin adları.
-            let names: Vec<String> = e.countries.iter().take(3).map(|c| country_name(c.0, self.turkish)).collect();
+            let names: Vec<String> = e.countries.iter().take(3).map(|c| country_name(c.0, self.lang)).collect();
             let mut line = names.join(", ");
             let max_w = width - pad * 2.0;
             while p.measure(11.5 * s, false, &line) > max_w && line.chars().count() > 4 {
@@ -668,6 +657,11 @@ impl Hud {
         let h = 28.0 * s;
         // Duvar kâğıdı modunda görev çubuğunun üstünde kalsın.
         let mut y = v.area[3] - (if v.wallpaper { 78.0 } else { 26.0 }) * s - h;
+        // Yardım satırı aynı hizada, ortada durur; uzun yazan dillerde sola kadar uzanır.
+        // Görünürken bildirimler onun üstüne çıkar.
+        if self.help > 0.0 {
+            y -= p.line_height(12.5 * s) + 12.0 * s + 8.0 * s;
+        }
         for t in self.toasts.iter().rev() {
             let alpha = (t.age / 0.3).min(1.0) * ((TOAST_LIFE - t.age) / 0.8).clamp(0.0, 1.0);
             let w = p.measure(px, false, &t.text) + 46.0 * s;
@@ -688,17 +682,7 @@ impl Hud {
         }
         let s = v.scale;
         let alpha = (self.help / 1.2).min(1.0);
-        let text = if v.wallpaper {
-            self.tr(
-                "Masaüstüne tıkla: yem at   ·   Balığın üstüne gel: bilgi   ·   Ayarlar ve çıkış: bildirim alanındaki balık simgesi",
-                "Click the desktop: feed   ·   Hover a fish: details   ·   Settings and exit: the fish icon in the notification area",
-            )
-        } else {
-            self.tr(
-                "Tıkla: yem at  ·  Sağ tık: ürküt  ·  L: etiketler  ·  H: panel  ·  T: gün/gece  ·  D: demo  ·  W: duvar kâğıdı  ·  F11: tam ekran  ·  M: ekran  ·  S: görüntü kaydet  ·  G: dil  ·  Esc: çık",
-                "Click: feed  ·  Right click: startle  ·  L: labels  ·  H: panel  ·  T: time of day  ·  D: demo  ·  W: wallpaper  ·  F11: fullscreen  ·  M: screen  ·  S: save image  ·  G: language  ·  Esc: quit",
-            )
-        };
+        let text = self.t(if v.wallpaper { Msg::HelpWallpaper } else { Msg::HelpWindow });
         let mut px = 12.5 * s;
         let mut w = p.measure(px, false, text);
         let room = v.area[2] - v.area[0];

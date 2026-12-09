@@ -4,6 +4,7 @@
 //! yukarıdan aşağıya gelir. Komut satırı (`--monitor N`), simge menüsü ve ayar dosyası bu sırayı
 //! kullanır.
 
+use crate::lang::{self, Lang, Msg};
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 
@@ -158,36 +159,35 @@ pub fn layout(screens: &[Screen], choice: Choice) -> Option<Layout> {
 }
 
 /// Menüde ve bildirimde görünen ad: "Ana ekran (1920×1080)", "2. ekran, sağda (1920×1080)".
-pub fn describe(screens: &[Screen], index: usize, turkish: bool) -> String {
+pub fn describe(screens: &[Screen], index: usize, lang: Lang) -> String {
     let Some(s) = screens.get(index) else { return String::new() };
     let size = format!("{}×{}", s.w, s.h);
+    let t = |m: Msg| lang::in_lang(m, lang);
     if s.primary {
-        return if turkish { format!("Ana ekran ({size})") } else { format!("Main screen ({size})") };
+        return lang::fill(t(Msg::MainScreen), &[size.as_str()]);
     }
-    let number = index + 1;
+    let number = (index + 1).to_string();
     // Ana ekrana göre nerede durduğu: numaradan daha kolay tanınır.
     let side = screens.iter().find(|p| p.primary).map(|p| {
         let (dx, dy) = ((s.x + s.w / 2) - (p.x + p.w / 2), (s.y + s.h / 2) - (p.y + p.h / 2));
         match (dx.abs() >= dy.abs(), dx > 0, dy > 0) {
-            (true, true, _) => ("sağda", "right"),
-            (true, false, _) => ("solda", "left"),
-            (false, _, true) => ("altta", "below"),
-            (false, _, false) => ("üstte", "above"),
+            (true, true, _) => Msg::SideRight,
+            (true, false, _) => Msg::SideLeft,
+            (false, _, true) => Msg::SideBelow,
+            (false, _, false) => Msg::SideAbove,
         }
     });
-    match (side, turkish) {
-        (Some((tr, _)), true) => format!("{number}. ekran, {tr} ({size})"),
-        (Some((_, en)), false) => format!("Screen {number}, {en} ({size})"),
-        (None, true) => format!("{number}. ekran ({size})"),
-        (None, false) => format!("Screen {number} ({size})"),
+    match side {
+        Some(side) => lang::fill(t(Msg::ScreenNumberSide), &[number.as_str(), t(side), size.as_str()]),
+        None => lang::fill(t(Msg::ScreenNumber), &[number.as_str(), size.as_str()]),
     }
 }
 
 /// Seçimin adı (bildirim için).
-pub fn choice_name(screens: &[Screen], choice: Choice, turkish: bool) -> String {
+pub fn choice_name(screens: &[Screen], choice: Choice, lang: Lang) -> String {
     match choice.effective(screens.len()) {
-        Choice::All => (if turkish { "Bütün ekranlar" } else { "All screens" }).to_string(),
-        Choice::One(n) => describe(screens, n - 1, turkish),
+        Choice::All => lang::in_lang(Msg::AllScreens, lang).to_string(),
+        Choice::One(n) => describe(screens, n - 1, lang),
     }
 }
 
@@ -267,14 +267,19 @@ mod tests {
     #[test]
     fn screens_are_named_by_where_they_are() {
         let v = pair();
-        assert_eq!(describe(&v, 0, true), "Ana ekran (1920×1080)");
-        assert_eq!(describe(&v, 1, true), "2. ekran, sağda (1920×1080)");
-        assert_eq!(describe(&v, 1, false), "Screen 2, right (1920×1080)");
+        assert_eq!(describe(&v, 0, Lang::Tr), "Ana ekran (1920×1080)");
+        assert_eq!(describe(&v, 1, Lang::Tr), "2. ekran, sağda (1920×1080)");
+        assert_eq!(describe(&v, 1, Lang::En), "Screen 2, right (1920×1080)");
+        assert_eq!(describe(&v, 0, Lang::De), "Hauptbildschirm (1920×1080)");
+        assert_eq!(describe(&v, 1, Lang::De), "Bildschirm 2, rechts (1920×1080)");
+        assert_eq!(describe(&v, 1, Lang::Ru), "Экран 2, справа (1920×1080)");
         let mut stacked = vec![screen(0, -1080, 1920, 1080, false), screen(0, 0, 1920, 1080, true)];
         order(&mut stacked);
-        assert_eq!(describe(&stacked, 1, true), "2. ekran, üstte (1920×1080)");
-        assert_eq!(choice_name(&v, Choice::All, false), "All screens");
-        assert_eq!(choice_name(&v, Choice::One(7), true), "Ana ekran (1920×1080)");
+        assert_eq!(describe(&stacked, 1, Lang::Tr), "2. ekran, üstte (1920×1080)");
+        assert_eq!(describe(&stacked, 1, Lang::Fr), "Écran 2, en haut (1920×1080)");
+        assert_eq!(choice_name(&v, Choice::All, Lang::En), "All screens");
+        assert_eq!(choice_name(&v, Choice::All, Lang::Es), "Todas las pantallas");
+        assert_eq!(choice_name(&v, Choice::One(7), Lang::Tr), "Ana ekran (1920×1080)");
     }
 
     #[test]

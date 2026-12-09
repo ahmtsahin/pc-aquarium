@@ -5,6 +5,7 @@
 //! (HKCU\...\Run) tek bir değer yazar; yönetici izni gerekmez.
 
 use crate::hud::Labels;
+use crate::lang::Lang;
 use crate::sys::screens::Choice;
 use std::path::PathBuf;
 
@@ -14,8 +15,8 @@ pub struct Settings {
     pub panel: bool,
     /// Elle seçilmiş gün saati (0 sabah .. 3 gece); `None` = bilgisayarın saati.
     pub tod: Option<usize>,
-    /// Elle seçilmiş dil (`true` Türkçe, `false` İngilizce); `None` = Windows'un dili.
-    pub lang: Option<bool>,
+    /// Elle seçilmiş dil; `None` = Windows'un dili.
+    pub lang: Option<Lang>,
     /// Duvar kâğıdının ve tam ekranın gösterileceği ekran: biri ya da hepsi.
     pub screen: Choice,
 }
@@ -46,13 +47,7 @@ impl Settings {
                 }
                 "panel" => s.panel = value != "0",
                 "time" => s.tod = value.parse::<usize>().ok().filter(|i| *i < 4),
-                "lang" => {
-                    s.lang = match value {
-                        "tr" => Some(true),
-                        "en" => Some(false),
-                        _ => None,
-                    }
-                }
+                "lang" => s.lang = Lang::from_code(value),
                 "screen" => s.screen = Choice::parse(value).unwrap_or_default(),
                 _ => {}
             }
@@ -67,11 +62,7 @@ impl Settings {
             Labels::Off => "off",
         };
         let tod = self.tod.map(|i| i.to_string()).unwrap_or_else(|| "auto".to_string());
-        let lang = match self.lang {
-            Some(true) => "tr",
-            Some(false) => "en",
-            None => "auto",
-        };
+        let lang = self.lang.map(|l| l.code()).unwrap_or("auto");
         format!("labels={labels}\npanel={}\ntime={tod}\nlang={lang}\nscreen={}\n", if self.panel { 1 } else { 0 }, self.screen.to_text())
     }
 
@@ -208,9 +199,15 @@ mod tests {
     fn settings_survive_a_round_trip() {
         for s in [
             Settings::default(),
-            Settings { labels: Labels::All, panel: false, tod: Some(3), lang: Some(false), screen: Choice::All },
-            Settings { labels: Labels::Off, panel: true, tod: Some(0), lang: Some(true), screen: Choice::One(2) },
+            Settings { labels: Labels::All, panel: false, tod: Some(3), lang: Some(Lang::En), screen: Choice::All },
+            Settings { labels: Labels::Off, panel: true, tod: Some(0), lang: Some(Lang::Tr), screen: Choice::One(2) },
         ] {
+            assert_eq!(Settings::parse(&s.to_text()), s);
+        }
+        // Her dil kendi koduyla yazılıp okunur.
+        for lang in crate::lang::ALL {
+            let s = Settings { lang: Some(lang), ..Settings::default() };
+            assert!(s.to_text().contains(&format!("lang={}", lang.code())));
             assert_eq!(Settings::parse(&s.to_text()), s);
         }
         // Eski sürümün yazdığı dosyada ekran satırı yoktur: ana ekran.
@@ -220,7 +217,7 @@ mod tests {
     #[test]
     fn damaged_settings_fall_back_to_defaults() {
         assert_eq!(Settings::parse(""), Settings::default());
-        assert_eq!(Settings::parse("labels\ntime=99\npanel=yes\nlang=de\nscreen=sol\nunknown=1"), Settings::default());
+        assert_eq!(Settings::parse("labels\ntime=99\npanel=yes\nlang=xx\nscreen=sol\nunknown=1"), Settings::default());
         // Tanınan satırlar, bozuk satırların yanında da okunur.
         assert_eq!(Settings::parse("çöp\npanel=0\n").panel, false);
     }

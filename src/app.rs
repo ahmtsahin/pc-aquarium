@@ -8,6 +8,7 @@ use crate::gfx::renderer::{BubbleInstance, Frame, Renderer};
 use crate::gfx::ui::Painter;
 use crate::gfx::{Globals, Gpu};
 use crate::hud::{self, Hud, Labels};
+use crate::lang::{self, Msg};
 use crate::scene::env::floor_height;
 use crate::scene::{self, Camera, SURFACE_Y};
 use crate::sim::World;
@@ -59,8 +60,8 @@ fn real_source() -> Source {
 /// duyarlıklı sayının adımı 4 ms'nin altında kalır; hareket pürüzsüz görünür.
 const SHADER_TIME_WRAP: f64 = 32768.0;
 
-/// Elle seçilebilen gün saatleri: (saat, Türkçe, İngilizce).
-const TIMES: [(f32, &str, &str); 4] = [(7.1, "Sabah", "Morning"), (13.0, "Öğle", "Noon"), (18.9, "Gün batımı", "Sunset"), (23.5, "Gece", "Night")];
+/// Elle seçilebilen gün saatleri: (saat, adı).
+const TIMES: [(f32, Msg); 4] = [(7.1, Msg::TimeMorning), (13.0, Msg::TimeNoon), (18.9, Msg::TimeSunset), (23.5, Msg::TimeNight)];
 
 /// Çözünürlüğe göre başlangıç çizim ölçeği: çok büyük ekranlarda sahne biraz küçük çizilir.
 pub fn default_scale(w: u32, h: u32) -> f32 {
@@ -165,13 +166,13 @@ impl Core {
         self.source = if on { Source::Demo { demo: Box::new(Demo::new(self.seed)), acc: 10.0 } } else { real_source() };
         // Balıkların hepsi değişeceği için tek tek bildirim gösterilmez.
         self.primed = false;
-        let text = if on { self.hud.tr("Demo verisi", "Demo data") } else { self.hud.tr("Gerçek süreçler", "Real processes") };
+        let text = self.hud.t(if on { Msg::DemoData } else { Msg::RealProcesses });
         self.hud.say(text.to_string());
     }
 
     /// Dil değiştikten sonra çağrılır: metinler hemen, program adları ilk veriyle yenilenir.
     pub fn language_changed(&mut self) {
-        self.hud.turkish = sys::is_turkish();
+        self.hud.lang = lang::current();
         if let Source::Demo { acc, .. } = &mut self.source {
             // Demo verisi beklemeden yeni dilde üretilsin.
             *acc = 10.0;
@@ -180,12 +181,10 @@ impl Core {
         // bildirimler de ekranda kalmasın.
         self.primed = false;
         self.hud.toasts.clear();
-        let text = match sys::language_choice() {
-            Some(true) => "Dil: Türkçe",
-            Some(false) => "Language: English",
-            None => sys::tr("Dil: Windows'un dili (Türkçe)", "Language: follows Windows (English)"),
-        };
-        self.hud.say(text.to_string());
+        // Bildirim yeni dilde yazılır; dilin adı kendi dilindedir.
+        let now = lang::current();
+        let msg = if lang::choice().is_some() { Msg::LanguageIs } else { Msg::LanguageFollowsWindows };
+        self.hud.say(lang::fill(lang::in_lang(msg, now), &[now.native_name()]));
     }
 
     pub fn hour(&self) -> f32 {
@@ -208,13 +207,7 @@ impl Core {
 
     fn tod_name(&self) -> &'static str {
         match self.tod {
-            Some(i) => {
-                if sys::is_turkish() {
-                    TIMES[i].1
-                } else {
-                    TIMES[i].2
-                }
-            }
+            Some(i) => lang::text(TIMES[i].1),
             None => "",
         }
     }
@@ -228,7 +221,7 @@ impl Core {
         };
         let text = match self.tod {
             Some(_) => self.tod_name().to_string(),
-            None => self.hud.tr("Saat: bilgisayarın saati", "Time: system clock").to_string(),
+            None => self.hud.t(Msg::TimeSystemClock).to_string(),
         };
         self.hud.say(text);
     }
@@ -274,11 +267,11 @@ impl Core {
             // Toplu değişimlerde (ör. veri kaynağı değişince) ekranı bildirimle doldurma.
             if joined.len() + left.len() <= 4 {
                 for name in joined {
-                    let text = format!("{} {}", name, self.hud.tr("akvaryuma girdi", "joined the tank"));
+                    let text = lang::fill(self.hud.t(Msg::JoinedTank), &[name]);
                     self.hud.toast(text, true);
                 }
                 for name in left {
-                    let text = format!("{} {}", name, self.hud.tr("yüzüp gitti", "swam away"));
+                    let text = lang::fill(self.hud.t(Msg::SwamAway), &[name]);
                     self.hud.toast(text, false);
                 }
             }

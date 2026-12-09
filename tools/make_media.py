@@ -234,6 +234,21 @@ if "stills" in WANT:
     shot(OUT / "two-screens.jpg", (3840, 1084), ["--hour", "11", "--labels", "big", "--hud-area", "0,0,1920,1080"], warm=70)
     subprocess.run([EXE, "--icon", str(OUT / "icon.png"), "--size", "256x256"], check=True)
 
+    # The system panel in every language, cut out of full frames and laid out in a grid.
+    cells = []
+    for code in ["en", "tr", "de", "fr", "es", "it", "pt", "ru"]:
+        tmp = OUT / "_lang.png"
+        args = ["--shot", str(tmp), "--size", "1920x1080", "--warm", "52", "--demo", "--no-help", "--lang", code, "--hour", "11", "--labels", "off", "--ui-scale", "2"]
+        subprocess.run([EXE] + args, stderr=subprocess.DEVNULL, check=True)
+        cells.append(Image.open(tmp).convert("RGB").crop((1920 - 760, 0, 1920, 400)))
+        tmp.unlink()
+    grid = Image.new("RGB", (760 * 4, 400 * 2))
+    for i, cell in enumerate(cells):
+        grid.paste(cell, ((i % 4) * 760, (i // 4) * 400))
+    grid = grid.resize((1900, 500), Image.LANCZOS)
+    grid.save(OUT / "languages.jpg", quality=90, optimize=True, progressive=True)
+    print(f"languages.jpg: {(OUT / 'languages.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
+
     # The species chart: the program's own gallery frame with a name tag under each fish.
     tmp = OUT / "_gallery.png"
     subprocess.run([EXE, "--gallery", str(tmp), "--size", "1920x1080", "--lang", "en"], stderr=subprocess.DEVNULL, check=True)

@@ -38,6 +38,24 @@ impl SpeciesId {
     pub fn index(self) -> usize {
         ALL_SPECIES.iter().position(|s| *s == self).unwrap()
     }
+
+    /// Türün adının çeviri tablosundaki yeri.
+    pub fn name(self) -> crate::lang::Msg {
+        use crate::lang::Msg;
+        match self {
+            SpeciesId::Sardine => Msg::FishSardine,
+            SpeciesId::Bream => Msg::FishBream,
+            SpeciesId::Clown => Msg::FishClown,
+            SpeciesId::BlueTang => Msg::FishBlueTang,
+            SpeciesId::YellowTang => Msg::FishYellowTang,
+            SpeciesId::Idol => Msg::FishIdol,
+            SpeciesId::Bonito => Msg::FishBonito,
+            SpeciesId::Grouper => Msg::FishGrouper,
+            SpeciesId::Shark => Msg::FishShark,
+            SpeciesId::Whale => Msg::FishWhale,
+            SpeciesId::Manta => Msg::FishManta,
+        }
+    }
 }
 
 /// Köşe gölgelendiricisindeki bölümlerle aynı sayılar olmalı (fish.wgsl).
@@ -204,8 +222,6 @@ pub struct ScaleSpec {
 #[derive(Clone, Debug)]
 pub struct Species {
     pub id: SpeciesId,
-    pub name_tr: &'static str,
-    pub name_en: &'static str,
     pub body: BodySpec,
     pub median: Vec<MedianFin>,
     pub caudal: Option<CaudalFin>,
@@ -276,8 +292,6 @@ pub fn species(id: SpeciesId) -> Species {
 fn sardine() -> Species {
     Species {
         id: SpeciesId::Sardine,
-        name_tr: "Sardalya",
-        name_en: "Sardine",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.03, 0.03), (0.10, 0.06), (0.25, 0.088), (0.42, 0.098), (0.60, 0.085), (0.80, 0.05), (0.95, 0.03), (1.0, 0.028)]),
             ventral: cv(&[(0.0, 0.0), (0.03, 0.025), (0.10, 0.055), (0.25, 0.09), (0.42, 0.105), (0.60, 0.092), (0.80, 0.052), (0.95, 0.03), (1.0, 0.028)]),
@@ -308,8 +322,6 @@ fn sardine() -> Species {
 fn bream() -> Species {
     Species {
         id: SpeciesId::Bream,
-        name_tr: "Çipura",
-        name_en: "Gilthead bream",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.02, 0.035), (0.08, 0.10), (0.18, 0.165), (0.30, 0.195), (0.42, 0.20), (0.55, 0.185), (0.70, 0.14), (0.85, 0.075), (0.95, 0.045), (1.0, 0.043)]),
             ventral: cv(&[(0.0, 0.0), (0.02, 0.02), (0.08, 0.06), (0.18, 0.115), (0.30, 0.16), (0.42, 0.175), (0.55, 0.165), (0.70, 0.125), (0.85, 0.065), (0.95, 0.042), (1.0, 0.04)]),
@@ -340,8 +352,6 @@ fn bream() -> Species {
 fn clown() -> Species {
     Species {
         id: SpeciesId::Clown,
-        name_tr: "Palyaço balığı",
-        name_en: "Clownfish",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.03, 0.05), (0.10, 0.12), (0.22, 0.18), (0.38, 0.205), (0.55, 0.19), (0.72, 0.14), (0.86, 0.08), (0.95, 0.06), (1.0, 0.058)]),
             ventral: cv(&[(0.0, 0.0), (0.03, 0.035), (0.10, 0.09), (0.22, 0.15), (0.38, 0.185), (0.55, 0.18), (0.72, 0.135), (0.86, 0.078), (0.95, 0.058), (1.0, 0.056)]),
@@ -372,8 +382,6 @@ fn clown() -> Species {
 fn blue_tang() -> Species {
     Species {
         id: SpeciesId::BlueTang,
-        name_tr: "Mavi cerrah balığı",
-        name_en: "Blue tang",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.03, 0.04), (0.10, 0.11), (0.22, 0.175), (0.40, 0.205), (0.58, 0.195), (0.75, 0.15), (0.88, 0.08), (0.96, 0.045), (1.0, 0.04)]),
             ventral: cv(&[(0.0, 0.0), (0.03, 0.03), (0.10, 0.09), (0.22, 0.16), (0.40, 0.20), (0.58, 0.19), (0.75, 0.145), (0.88, 0.078), (0.96, 0.045), (1.0, 0.04)]),
@@ -404,8 +412,6 @@ fn blue_tang() -> Species {
 fn yellow_tang() -> Species {
     Species {
         id: SpeciesId::YellowTang,
-        name_tr: "Sarı cerrah balığı",
-        name_en: "Yellow tang",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.012), (0.04, 0.028), (0.10, 0.07), (0.18, 0.15), (0.30, 0.215), (0.45, 0.24), (0.62, 0.215), (0.78, 0.15), (0.90, 0.07), (0.97, 0.04), (1.0, 0.036)]),
             ventral: cv(&[(0.0, 0.012), (0.04, 0.03), (0.10, 0.075), (0.18, 0.15), (0.30, 0.215), (0.45, 0.235), (0.62, 0.21), (0.78, 0.145), (0.90, 0.068), (0.97, 0.04), (1.0, 0.036)]),
@@ -436,8 +442,6 @@ fn yellow_tang() -> Species {
 fn idol() -> Species {
     Species {
         id: SpeciesId::Idol,
-        name_tr: "Mağribi idol balığı",
-        name_en: "Moorish idol",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.012), (0.06, 0.025), (0.13, 0.05), (0.20, 0.14), (0.32, 0.25), (0.45, 0.29), (0.6, 0.26), (0.78, 0.16), (0.92, 0.06), (1.0, 0.035)]),
             ventral: cv(&[(0.0, 0.012), (0.06, 0.028), (0.13, 0.06), (0.20, 0.15), (0.32, 0.25), (0.45, 0.28), (0.6, 0.25), (0.78, 0.15), (0.92, 0.055), (1.0, 0.035)]),
@@ -468,8 +472,6 @@ fn idol() -> Species {
 fn bonito() -> Species {
     Species {
         id: SpeciesId::Bonito,
-        name_tr: "Palamut",
-        name_en: "Bonito",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.04, 0.03), (0.12, 0.07), (0.28, 0.10), (0.42, 0.105), (0.6, 0.088), (0.78, 0.052), (0.92, 0.022), (1.0, 0.016)]),
             ventral: cv(&[(0.0, 0.0), (0.04, 0.03), (0.12, 0.07), (0.28, 0.105), (0.42, 0.11), (0.6, 0.09), (0.78, 0.052), (0.92, 0.022), (1.0, 0.016)]),
@@ -503,8 +505,6 @@ fn bonito() -> Species {
 fn grouper() -> Species {
     Species {
         id: SpeciesId::Grouper,
-        name_tr: "Orfoz",
-        name_en: "Grouper",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.005), (0.03, 0.04), (0.10, 0.095), (0.22, 0.145), (0.38, 0.165), (0.55, 0.155), (0.72, 0.12), (0.86, 0.075), (0.95, 0.058), (1.0, 0.055)]),
             ventral: cv(&[(0.0, 0.01), (0.03, 0.05), (0.10, 0.10), (0.22, 0.145), (0.38, 0.165), (0.55, 0.15), (0.72, 0.11), (0.86, 0.07), (0.95, 0.055), (1.0, 0.053)]),
@@ -535,8 +535,6 @@ fn grouper() -> Species {
 fn shark() -> Species {
     Species {
         id: SpeciesId::Shark,
-        name_tr: "Köpekbalığı",
-        name_en: "Blacktip reef shark",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.0), (0.03, 0.02), (0.10, 0.045), (0.20, 0.065), (0.35, 0.078), (0.50, 0.072), (0.68, 0.05), (0.85, 0.03), (1.0, 0.02)]),
             ventral: cv(&[(0.0, 0.0), (0.03, 0.012), (0.10, 0.035), (0.20, 0.058), (0.35, 0.072), (0.50, 0.066), (0.68, 0.046), (0.85, 0.028), (1.0, 0.02)]),
@@ -568,8 +566,6 @@ fn shark() -> Species {
 fn whale() -> Species {
     Species {
         id: SpeciesId::Whale,
-        name_tr: "Kambur balina",
-        name_en: "Humpback whale",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.01), (0.04, 0.04), (0.12, 0.07), (0.25, 0.095), (0.40, 0.10), (0.55, 0.09), (0.70, 0.065), (0.85, 0.035), (0.95, 0.02), (1.0, 0.015)]),
             ventral: cv(&[(0.0, 0.015), (0.04, 0.06), (0.12, 0.10), (0.25, 0.125), (0.40, 0.12), (0.55, 0.095), (0.70, 0.06), (0.85, 0.03), (0.95, 0.018), (1.0, 0.014)]),
@@ -596,8 +592,6 @@ fn whale() -> Species {
 fn manta() -> Species {
     Species {
         id: SpeciesId::Manta,
-        name_tr: "Manta vatozu",
-        name_en: "Manta ray",
         body: BodySpec {
             dorsal: cv(&[(0.0, 0.02), (0.15, 0.06), (0.4, 0.075), (0.7, 0.05), (1.0, 0.012)]),
             ventral: cv(&[(0.0, 0.02), (0.15, 0.045), (0.4, 0.05), (0.7, 0.035), (1.0, 0.01)]),
