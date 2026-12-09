@@ -1,13 +1,16 @@
-"""Builds every picture and clip used in the README from the program itself.
+"""Builds every picture and clip used in the README from the program itself, and the picture shown
+when the repository link is shared.
 
 The aquarium renders the frames (with demo data, never your real programs) through its hidden
 `--shot`, `--gallery`, `--icon` and `--reel` switches; this script adds the cursor, click ripples and
 captions and encodes the results.
 
 Usage:  python tools/make_media.py target/release/pc-aquarium.exe media [scene ...]
-Scenes: stills hero hover feed startle daynight screens reel   (all of them when none is given)
+Scenes: stills social hero hover feed startle daynight screens reel   (all of them when none is given)
+Extra:  clip   (a full HD clip for sharing on social sites; made only when named)
 Needs:  Python with Pillow and NumPy, and ffmpeg on the PATH.
 """
+import re
 import struct
 import subprocess
 import sys
@@ -18,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 EXE = str(Path(sys.argv[1]).resolve())
 OUT = Path(sys.argv[2])
-WANT = set(sys.argv[3:]) or {"stills", "hero", "hover", "feed", "startle", "daynight", "screens", "reel"}
+WANT = set(sys.argv[3:]) or {"stills", "social", "hero", "hover", "feed", "startle", "daynight", "screens", "reel"}
 OUT.mkdir(parents=True, exist_ok=True)
 FPS = 30
 BASE = ["--demo", "--lang", "en", "--no-help"]
@@ -271,6 +274,47 @@ if "stills" in WANT:
     Image.alpha_composite(img, layer).convert("RGB").save(OUT / "species.jpg", quality=90, optimize=True, progressive=True)
     print(f"species.jpg: {(OUT / 'species.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
 
+# ------------------------------------------------------------------------------ social preview
+if "social" in WANT:
+    # The picture GitHub shows when the repository link is shared (Settings > Social preview): 1280×640
+    # and under 1 MB. One frame is rendered three times larger and halved, which smooths the water, then
+    # cut down to the browser whale and its info card. The pointer and the title are added here.
+    W, H, ZOOM = 1280, 640, 1.5
+    tmp = OUT / "_social.png"
+    args = ["--shot", str(tmp), "--size", f"{int(W * ZOOM * 2)}x{int(H * ZOOM * 2)}", "--warm", "64", "--hour", "10.5", "--labels", "off", "--no-panel", "--hover", "chrome", "--ui-scale", "2.7", "--list"]
+    said = subprocess.run([EXE] + args + BASE, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stderr
+    # `--list` ends each fish's line with where it is on screen: that is where the pointer rests.
+    at = re.search(r"(?m)^chrome\s.*?(\d+),(\d+)\s*$", said)
+    px, py = (int(at.group(1)) / 2, int(at.group(2)) / 2) if at else (W * ZOOM / 2, H * ZOOM / 3)
+    if "under the cursor: chrome" not in said:
+        print("social-preview.jpg: another fish is under the pointer, so the card is not the browser's; change --warm", flush=True)
+    img = Image.open(tmp).convert("RGB")
+    tmp.unlink()
+    img = img.resize((img.width // 2, img.height // 2), Image.LANCZOS)
+    # The pointer sits just right of the middle near the top: the card opens below it, on the right.
+    x0 = int(min(max(px - 650, 0), img.width - W))
+    y0 = int(min(max(py - 117, 0), img.height - H))
+    img = img.crop((x0, y0, x0 + W, y0 + H)).convert("RGBA")
+    # The title sits on a plate in the style of the program's own cards.
+    words, title, small = "Every program running on your PC is a fish.", font(70, "segoeuib.ttf"), font(31)
+    x, y, h = 48, H - 200, 160
+    side = h - 40
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle([x, y, x + side + 80 + d.textlength(words, font=small), y + h], radius=26, fill=(6, 20, 34, 216), outline=(255, 255, 255, 36), width=2)
+    img = Image.alpha_composite(img, layer)
+    icon = OUT / "_social_icon.png"
+    subprocess.run([EXE, "--size", "512x512", "--icon", str(icon)], check=True)
+    img.alpha_composite(Image.open(icon).convert("RGBA").resize((side, side), Image.LANCZOS), (x + 20, y + 20))
+    icon.unlink()
+    d = ImageDraw.Draw(img)
+    d.text((x + side + 43, y + 8), "PC Aquarium", font=title, fill=(255, 255, 255, 255))
+    d.text((x + side + 46, y + h - 55), words, font=small, fill=(214, 236, 248, 255))
+    img.alpha_composite(make_cursor(2.6), (int(px) - x0, int(py) - y0))
+    # No chroma subsampling: it would smear the small coloured text and the flags.
+    img.convert("RGB").save(OUT / "social-preview.jpg", quality=92, subsampling=0, optimize=True, progressive=True)
+    print(f"social-preview.jpg: {W}x{H}, {(OUT / 'social-preview.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
+
 # ------------------------------------------------------------------------- clips and the showreel
 video = Video(OUT / "_showreel_master.mp4", (1280, 720)) if "reel" in WANT else None
 CLEAN = ["--labels", "off", "--no-panel", "--hour", "10.5"]
@@ -317,3 +361,60 @@ if "screens" in WANT or video:
 
 if video:
     video.finish(OUT / "showreel.mp4")
+
+# -------------------------------------------------------------------------------- social clip
+if "clip" in WANT:
+    # A short clip to post on social sites, which take far larger files than a README does: full HD,
+    # one idea per caption, and no fade from black, because the first frame is what a paused player
+    # shows. Frames are rendered one and a half times larger and scaled down, which smooths the water.
+    W, H, SS = 1920, 1080, 1.5
+    big = (int(W * SS), int(H * SS))
+    # The program's own notices stay above the bottom strip, which belongs to the captions.
+    look = ["--labels", "big", "--hour", "10.5", "--ui-scale", str(2 * SS), "--hud-area", f"0,0,{big[0]},{int(950 * SS)}"]
+    # Two takes of one continuous swim: warming up takes 30 steps a second, so the second take starts on
+    # the step the first one ends on. From second 97 on the browser whale is near, in profile and alone
+    # under the pointer, and its card opens clear of the panel.
+    takes = [("swim", 3.0, 93.5, []), ("hover", 9.8, 96.5, ["--hover", "chrome"])]
+    captions = [(0.0, "Every program running on your PC is a fish"), (4.4, "Size is memory, speed is CPU"), (8.2, "Every bubble is a network connection")]
+
+    def strip(text):
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d, f = ImageDraw.Draw(layer), font(54)
+        pill(d, (W - d.textlength(text, font=f)) / 2 - 92 * 0.4, 962, text, f, 92)
+        return layer
+
+    def faded(layer, k):
+        if k >= 1.0:
+            return layer
+        out = layer.copy()
+        out.putalpha(layer.getchannel("A").point(lambda v: int(v * max(0.0, k))))
+        return out
+
+    strips = [(int(round(at * FPS)), strip(text)) for at, text in captions]
+    pointer = make_cursor(1.9 * H / 720)
+    path = OUT / "social-clip.mp4"
+    # Colours are written, and labelled, as BT.709, which is what players assume for HD video. Four
+    # reference frames keep it within level 4.1, which every phone plays.
+    enc = subprocess.Popen(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+         "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+         "-c:v", "libx264", "-preset", "slow", "-refs", "4", "-level", "4.1", "-crf", "20", "-maxrate", "16M", "-bufsize", "32M", "-movflags", "+faststart", "-an", str(path)],
+        stdin=subprocess.PIPE)
+    n = 0
+    for name, seconds, warm, extra in takes:
+        for shown, (info, rgb) in enumerate(frames(name, big, seconds, look + extra, warm)):
+            img = Image.fromarray(rgb, "RGB").resize((W, H), Image.LANCZOS).convert("RGBA")
+            # A caption fades out before the next one fades in: two texts never show at once.
+            now = max(i for i, (start, _) in enumerate(strips) if start <= n)
+            k = 1.0 if now == 0 else min(1.0, (n - strips[now][0] + 1) / 5)
+            if now + 1 < len(strips):
+                k = min(k, (strips[now + 1][0] - n - 1) / 5)
+            img.alpha_composite(faded(strips[now][1], k))
+            if info["cursor"]:
+                # The pointer fades in where its take begins instead of popping up.
+                img.alpha_composite(faded(pointer, (shown + 1) / 8), (int(info["cursor"][0] / SS), int(info["cursor"][1] / SS)))
+            enc.stdin.write(img.convert("RGB").tobytes())
+            n += 1
+    enc.stdin.close()
+    enc.wait()
+    print(f"{path.name}: {W}x{H}, {n / FPS:.1f} s, {path.stat().st_size / 1e6:.1f} MB", flush=True)
