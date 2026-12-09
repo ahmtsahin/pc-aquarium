@@ -1,0 +1,304 @@
+"""Builds every picture and clip used in the README from the program itself.
+
+The aquarium renders the frames (with demo data, never your real programs) through its hidden
+`--shot`, `--gallery`, `--icon` and `--reel` switches; this script adds the cursor, click ripples and
+captions and encodes the results.
+
+Usage:  python tools/make_media.py target/release/pc-aquarium.exe media [scene ...]
+Scenes: stills hero hover feed startle daynight screens reel   (all of them when none is given)
+Needs:  Python with Pillow and NumPy, and ffmpeg on the PATH.
+"""
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+EXE = str(Path(sys.argv[1]).resolve())
+OUT = Path(sys.argv[2])
+WANT = set(sys.argv[3:]) or {"stills", "hero", "hover", "feed", "startle", "daynight", "screens", "reel"}
+OUT.mkdir(parents=True, exist_ok=True)
+FPS = 30
+BASE = ["--demo", "--lang", "en", "--no-help"]
+FONTS = "C:/Windows/Fonts/"
+# GitHub accepts videos of up to 10 MB in a README; the showreel is squeezed to fit.
+REEL_BYTES = 9.3e6
+
+
+def font(px, name="seguisb.ttf"):
+    try:
+        return ImageFont.truetype(FONTS + name, px)
+    except OSError:
+        return ImageFont.load_default()
+
+
+def frames(scene, size, seconds, extra, warm):
+    """Runs one scripted scene and yields (info, RGB array) for every frame."""
+    w, h = size
+    cmd = [EXE, "--reel", scene, "--size", f"{w}x{h}", "--seconds", str(seconds), "--fps", str(FPS), "--warm", str(warm)] + BASE + extra
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def read(n):
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = proc.stdout.read(n - len(buf))
+            if not chunk:
+                return None
+            buf += chunk
+        return bytes(buf)
+
+    while True:
+        # 32-byte header: "REEL", frame, width, height, cursor x, cursor y, event, hour.
+        head = read(32)
+        if head is None:
+            break
+        assert head[:4] == b"REEL", head[:8]
+        _, fw, fh = struct.unpack("<III", head[4:16])
+        cx, cy = struct.unpack("<ff", head[16:24])
+        (event,) = struct.unpack("<I", head[24:28])
+        (hour,) = struct.unpack("<f", head[28:32])
+        raw = read(fw * fh * 4)
+        if raw is None:
+            break
+        rgb = np.frombuffer(raw, dtype=np.uint8).reshape(fh, fw, 4)[:, :, :3]
+        yield {"cursor": (cx, cy) if cx >= 0 else None, "event": event, "hour": hour}, rgb
+    proc.wait()
+
+
+def make_cursor(scale):
+    """An anti-aliased arrow pointer (RGBA)."""
+    k = 8
+    pts = [(1, 1), (1, 17), (5, 13.2), (8, 20), (10.6, 18.8), (7.6, 12.2), (13, 12.2)]
+    big = Image.new("RGBA", (int(16 * scale * k), int(23 * scale * k)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    d.polygon([(x * scale * k, y * scale * k) for x, y in pts], fill=(255, 255, 255, 255), outline=(15, 20, 30, 255), width=int(1.3 * scale * k))
+    return big.resize((int(16 * scale), int(23 * scale)), Image.LANCZOS)
+
+
+def pill(d, x, y, text, f, height):
+    """A caption on a dark rounded strip."""
+    pad = height * 0.4
+    d.rounded_rectangle([x, y, x + d.textlength(text, font=f) + pad * 2, y + height], radius=height / 2, fill=(5, 18, 31, 190))
+    d.text((x + pad, y + height / 2), text, font=f, fill=(242, 250, 255, 255), anchor="lm")
+
+
+class Overlay:
+    """Draws the pointer, click ripples and an optional caption or clock over the frames."""
+
+    def __init__(self, size, caption=None, clock=False):
+        self.scale = size[1] / 720.0
+        self.cursor = make_cursor(1.9 * self.scale)
+        self.clicks = []  # (frame, x, y, kind)
+        self.caption = caption
+        self.clock = clock
+
+    def track(self, info, n):
+        """Remembers a click; called for every frame, drawn or not."""
+        if info["event"] and info["cursor"] and all(c[0] != n for c in self.clicks):
+            self.clicks.append((n, info["cursor"][0], info["cursor"][1], info["event"]))
+
+    def apply(self, info, rgb, n):
+        self.track(info, n)
+        img = Image.fromarray(rgb, "RGB").convert("RGBA")
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        s = self.scale
+        for at, x, y, kind in self.clicks:
+            k = (n - at) / 20.0
+            if 0 <= k <= 1:
+                # White for the left button, amber for the right one.
+                color = (255, 255, 255) if kind == 1 else (255, 170, 80)
+                for j, lag in enumerate((0.0, 0.18)):
+                    kk = k - lag
+                    if kk > 0:
+                        r = (10 + 70 * kk) * s
+                        d.ellipse([x - r, y - r, x + r, y + r], outline=color + (int(230 * (1 - kk) ** 1.5),), width=max(2, int((5 - 2 * j) * s)))
+        text = self.caption
+        if self.clock:
+            hour = info["hour"] % 24
+            text = f"{int(hour):02d}:{int((hour % 1) * 60) // 10 * 10:02d}"
+        if text:
+            # Top left: the bottom left belongs to the program's own notices.
+            pill(d, 28 * s, 26 * s, text, font(int(27 * s)), 46 * s)
+        img = Image.alpha_composite(img, layer)
+        if info["cursor"]:
+            img.alpha_composite(self.cursor, (int(info["cursor"][0]), int(info["cursor"][1])))
+        return img.convert("RGB")
+
+
+def fade(img, n, total, head=5, tail=7):
+    """Fades a video segment in from black and out again."""
+    k = min(1.0, (n + 1) / head, (total - n) / tail)
+    return img if k >= 1.0 else Image.eval(img, lambda v: int(v * max(0.0, k)))
+
+
+class Video:
+    """Collects frames into a high-quality master file."""
+
+    def __init__(self, path, size):
+        self.path, self.size, self.count = path, size, 0
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}", "-r", str(FPS), "-i", "-",
+             "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-pix_fmt", "yuv420p", str(path)],
+            stdin=subprocess.PIPE)
+
+    def add(self, img):
+        self.proc.stdin.write((img if img.size == self.size else img.resize(self.size, Image.LANCZOS)).tobytes())
+        self.count += 1
+
+    def finish(self, final):
+        """Closes the master and writes a two-pass 960×540 copy that fits GitHub's size limit."""
+        self.proc.stdin.close()
+        self.proc.wait()
+        bitrate = int(REEL_BYTES * 8 / (self.count / FPS) / 1000)
+        log = str(self.path.with_suffix(""))
+        common = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(self.path), "-vf", "scale=960:540:flags=lanczos", "-c:v", "libx264", "-preset", "slow", "-b:v", f"{bitrate}k", "-passlogfile", log, "-an"]
+        subprocess.run(common + ["-pass", "1", "-f", "null", "NUL" if sys.platform == "win32" else "/dev/null"], check=True)
+        subprocess.run(common + ["-pass", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final)], check=True)
+        for leftover in [self.path] + list(self.path.parent.glob(self.path.stem + "*.log*")):
+            leftover.unlink(missing_ok=True)
+        print(f"{final.name}: {self.count / FPS:.0f} s, {final.stat().st_size / 1e6:.2f} MB", flush=True)
+
+
+def save_webp(path, images, fps, quality):
+    """Writes a looping animated WebP. ffmpeg does the encoding; Pillow's own encoder is far slower."""
+    w, h = images[0].size
+    proc = subprocess.Popen(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+         "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", str(quality), "-compression_level", "5", "-loop", "0", "-an", str(path)],
+        stdin=subprocess.PIPE)
+    for img in images:
+        proc.stdin.write(img.tobytes())
+    proc.stdin.close()
+    proc.wait()
+    print(f"{path.name}: {len(images)} frames, {path.stat().st_size / 1e6:.2f} MB", flush=True)
+
+
+def scene(name, seconds, extra, clip_size, caption, video, warm, clock=False):
+    """Renders a scene at 1280×720. Returns every second frame, scaled down, for the looping clip;
+    all frames also go into the video, with a caption."""
+    size = (1280, 720)
+    total = int(round(seconds * FPS))
+    plain, titled = Overlay(size, None, clock), Overlay(size, caption, clock)
+    keep = []
+    for n, (info, rgb) in enumerate(frames(name, size, seconds, extra, warm)):
+        plain.track(info, n)
+        if n % 2 == 0:
+            keep.append(plain.apply(info, rgb, n).resize(clip_size, Image.LANCZOS))
+        if video is not None:
+            video.add(fade(titled.apply(info, rgb, n), n, total))
+    return keep
+
+
+def monitors(rgb, canvas, screen_w, top, gap=26, bezel=9):
+    """Shows a frame that spans two screens as two monitors standing side by side."""
+    h, w, _ = rgb.shape
+    half = w // 2
+    screen_h = screen_w * 9 // 16
+    img = Image.new("RGB", canvas, (13, 17, 23))
+    d = ImageDraw.Draw(img)
+    x = (canvas[0] - (screen_w * 2 + gap + bezel * 4)) // 2
+    # The second screen sits a few pixels lower than the first, as on the machine this was made on.
+    for part in (rgb[: half * 9 // 16, :half], rgb[h - half * 9 // 16:, half:]):
+        d.rounded_rectangle([x, top, x + screen_w + bezel * 2, top + screen_h + bezel * 2], radius=12, fill=(34, 39, 48))
+        img.paste(Image.fromarray(np.ascontiguousarray(part), "RGB").resize((screen_w, screen_h), Image.LANCZOS), (x + bezel, top + bezel))
+        foot = top + screen_h + bezel * 2
+        cx = x + bezel + screen_w // 2
+        d.rectangle([cx - 26, foot, cx + 26, foot + 26], fill=(34, 39, 48))
+        d.rounded_rectangle([cx - 90, foot + 24, cx + 90, foot + 34], radius=5, fill=(34, 39, 48))
+        x += screen_w + bezel * 2 + gap
+    return img
+
+
+def shot(path, size, extra, warm):
+    """One still frame, saved as a JPEG."""
+    tmp = OUT / "_shot.png"
+    subprocess.run([EXE, "--shot", str(tmp), "--size", f"{size[0]}x{size[1]}", "--warm", str(warm)] + BASE + extra, stderr=subprocess.DEVNULL, check=True)
+    img = Image.open(tmp).convert("RGB")
+    tmp.unlink()
+    img.save(path, quality=90, optimize=True, progressive=True)
+    print(f"{path.name}: {img.size[0]}x{img.size[1]}, {path.stat().st_size / 1e6:.2f} MB", flush=True)
+
+
+# ------------------------------------------------------------------------------------- stills
+if "stills" in WANT:
+    full = (1920, 1080)
+    shot(OUT / "day.jpg", full, ["--hour", "11", "--labels", "big"], warm=52)
+    shot(OUT / "sunset.jpg", full, ["--hour", "18.9", "--labels", "off", "--no-panel"], warm=70)
+    shot(OUT / "night.jpg", full, ["--hour", "23.5", "--labels", "off", "--no-panel"], warm=88)
+    shot(OUT / "morning.jpg", full, ["--hour", "7.1", "--labels", "off", "--no-panel"], warm=34)
+    # After 64 simulated seconds the browser whale is in the clear, so the card is its own.
+    shot(OUT / "card.jpg", full, ["--hour", "11", "--labels", "off", "--hover", "chrome", "--ui-scale", "1.5"], warm=64)
+    shot(OUT / "two-screens.jpg", (3840, 1084), ["--hour", "11", "--labels", "big", "--hud-area", "0,0,1920,1080"], warm=70)
+    subprocess.run([EXE, "--icon", str(OUT / "icon.png"), "--size", "256x256"], check=True)
+
+    # The species chart: the program's own gallery frame with a name tag under each fish.
+    tmp = OUT / "_gallery.png"
+    subprocess.run([EXE, "--gallery", str(tmp), "--size", "1920x1080", "--lang", "en"], stderr=subprocess.DEVNULL, check=True)
+    img = Image.open(tmp).convert("RGBA")
+    tmp.unlink()
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    names = [
+        ("Sardine school", "svchost & small helpers"), ("Sea bream", "office & file tools"), ("Clownfish", "chat & mail"), ("Blue tang", "music, video, games"),
+        ("Yellow tang", "music, video, games"), ("Moorish idol", "music, video, games"), ("Bonito", "developer tools"), ("Grouper", "Windows core"),
+        ("Shark", "antivirus & security"), ("Humpback whale", "browsers & anything over 2 GB"), ("Manta ray", "graphics & GPU"),
+    ]
+    spots = [(270, 300), (690, 320), (1215, 330), (1650, 320), (265, 668), (700, 712), (1195, 622), (1610, 648), (300, 950), (735, 992), (1215, 992)]
+    big, small = font(30), font(23, "segoeui.ttf")
+    for (title, what), (x, y) in zip(names, spots):
+        w = max(d.textlength(title, font=big), d.textlength(what, font=small)) + 36
+        d.rounded_rectangle([x - w / 2, y - 6, x + w / 2, y + 74], radius=16, fill=(5, 18, 31, 178))
+        d.text((x, y + 16), title, font=big, fill=(242, 250, 255, 255), anchor="mm")
+        d.text((x, y + 51), what, font=small, fill=(169, 201, 220, 255), anchor="mm")
+    Image.alpha_composite(img, layer).convert("RGB").save(OUT / "species.jpg", quality=90, optimize=True, progressive=True)
+    print(f"species.jpg: {(OUT / 'species.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
+
+# ------------------------------------------------------------------------- clips and the showreel
+video = Video(OUT / "_showreel_master.mp4", (1280, 720)) if "reel" in WANT else None
+CLEAN = ["--labels", "off", "--no-panel", "--hour", "10.5"]
+
+if "hero" in WANT or video:
+    keep = scene("swim", 10, ["--labels", "big", "--hour", "10.5"], (896, 504), "PC Aquarium: every running program is a fish", video, warm=50)
+    if "hero" in WANT:
+        save_webp(OUT / "hero.webp", keep, 15, 54)
+
+if "hover" in WANT or video:
+    keep = scene("hover", 10, ["--labels", "off", "--hour", "10.5", "--hover", "chrome", "--ui-scale", "1.3"], (896, 504), "Hover a fish or a flag to see who it is and where it connects", video, warm=63)
+    if "hover" in WANT:
+        save_webp(OUT / "hover.webp", keep, 15, 58)
+
+if "feed" in WANT or video:
+    keep = scene("feed", 8, CLEAN, (640, 360), "Left click: drop food", video, warm=40)
+    if "feed" in WANT:
+        save_webp(OUT / "feed.webp", keep, 15, 60)
+
+if "startle" in WANT or video:
+    keep = scene("startle", 6, CLEAN, (640, 360), "Right click: startle them", video, warm=75)
+    if "startle" in WANT:
+        save_webp(OUT / "startle.webp", keep, 15, 60)
+
+if "daynight" in WANT or video:
+    keep = scene("daynight", 12, ["--labels", "off", "--no-panel"], (640, 360), None, video, warm=45, clock=True)
+    if "daynight" in WANT:
+        save_webp(OUT / "day-night.webp", keep, 15, 54)
+
+if "screens" in WANT or video:
+    # The aquarium stretched over two screens is rendered at half size (1920×542) and shown as two monitors.
+    size, seconds = (1920, 542), 9
+    total = int(seconds * FPS)
+    keep = []
+    for n, (info, rgb) in enumerate(frames("swim", size, seconds, ["--labels", "big", "--hour", "10.5", "--hud-area", "0,0,960,540", "--ui-scale", "0.5"], warm=62)):
+        if n % 2 == 0:
+            keep.append(monitors(rgb, (1200, 394), 562, 13, gap=24, bezel=8))
+        if video is not None:
+            img = monitors(rgb, (1280, 720), 596, 150)
+            pill(ImageDraw.Draw(img, "RGBA"), 28, 644, "One wide aquarium across all your screens", font(27), 46)
+            video.add(fade(img, n, total))
+    if "screens" in WANT:
+        save_webp(OUT / "two-screens.webp", keep, 15, 54)
+
+if video:
+    video.finish(OUT / "showreel.mp4")

@@ -1,0 +1,4 @@
+/target
+# The built program is not committed; downloadable builds go to GitHub Releases.
+*.exe
+*.scr

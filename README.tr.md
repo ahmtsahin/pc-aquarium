@@ -1,0 +1,144 @@
+# PC Aquarium
+
+[English](README.md)
+
+**Bilgisayarının akvaryumu.** Çalışan her program bir balıktır: bellek kullanımı balığın boyunu,
+işlemci kullanımı yüzme hızını belirler. Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan
+baloncuklar olarak yüzeye çıkar. Rust ile yazılmış tek bir `.exe`; pencere, tam ekran, ekran koruyucu
+ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır.
+
+![Gündüz](media/day.jpg)
+
+## Kim hangi balık?
+
+| Program | Balık |
+|---|---|
+| Tarayıcılar (Chrome, Edge, Firefox…) ve 2 GB'tan çok bellek kullanan her program | Kambur balina |
+| Windows Defender ve öteki güvenlik yazılımları | Köpekbalığı |
+| `svchost` kopyaları ve küçük yardımcı süreçler | Sardalya sürüsü |
+| Geliştirme araçları (VS Code, Python, Node, terminal…) | Palamut |
+| Sohbet ve posta (Discord, Teams, WhatsApp, ChatGPT…) | Palyaço balığı (anemonun çevresinde) |
+| Müzik, video, oyun | Cerrah balıkları, Mağribi idolü |
+| Ofis ve dosya araçları | Çipura |
+| Windows'un çekirdek süreçleri (Gezgin, kayıt defteri…) | Orfoz |
+| Ekran kartı ve çizim programları | Vatoz |
+
+Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır).
+Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Küçük balıklar köpekbalığından kaçar.
+
+## Kullanım
+
+`pc-aquarium.exe` dosyasına çift tıkla. Balığın üstüne gelince programın bellek, işlemci ve bağlantı
+bilgisi görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürkütür.
+
+| Tuş | İşlev |
+|---|---|
+| `W` | Duvar kâğıdı modu (masaüstü simgelerinin arkası) |
+| `F11` / `F` | Tam ekran |
+| `L` | Ad etiketleri: büyük balıklar / hepsi / kapalı |
+| `H` | Sistem özeti paneli |
+| `M` | Ekran: ana ekran / 2. ekran / … / bütün ekranlar (birden çok ekran varsa) |
+| `T` | Günün saati: bilgisayarın saati / sabah / öğle / gün batımı / gece |
+| `D` | Demo verisi (kendi program listeni göstermeden ekran görüntüsü almak için) |
+| `S` / `F12` | Görüntüyü `Resimler\PC Aquarium` klasörüne kaydeder |
+| `G` | Dil: Türkçe / English |
+| `Esc` | Çıkış |
+
+Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
+(sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
+akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
+
+Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki balık simgesinin**
+menüsündedir. "Windows açılınca duvar kâğıdı olarak başlat" seçeneği de oradadır (programın o anki
+konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar.
+
+### Birden çok ekran
+
+Birden çok ekran bağlıysa simge menüsündeki **Ekran** alt menüsünden akvaryumun nerede duracağı seçilir:
+ana ekran, öteki ekranlardan biri ya da **bütün ekranlar**. "Bütün ekranlar" tek, geniş bir akvaryumdur:
+balıklar bir ekrandan ötekine yüzer. Panel, bildirimler ve yardım satırı ana ekranda kalır (iki ekranın
+birleşim yerine düşmesinler diye). Seçim hatırlanır; ekran takılıp çıkarılınca ya da çözünürlük değişince
+duvar kâğıdı yeniden yerleşir. Ekranlar şöyle numaralanır: 1 ana ekran, ötekiler soldan sağa.
+
+![İki ekrana yayılmış akvaryum](media/two-screens.jpg)
+
+Sistem de sahneye yansır: işlemci yükü arttıkça akıntı güçlenir, bellek dolmaya yaklaştıkça su bulanır,
+işlemciyi yoran programın balığı solungaçlarından kabarcık çıkarır. Işık, bilgisayarın saatine göre
+gündüzden geceye döner.
+
+### Komut satırı
+
+| Seçenek | Ne yapar |
+|---|---|
+| `--wallpaper` | Duvar kâğıdı olarak açar |
+| `--fullscreen` | Tam ekran açar |
+| `--monitor N` | Kullanılacak ekran (1 ana ekran, 2, …); verilmezse menüde seçilen |
+| `--span` | Bütün ekranlara yayar: tek geniş akvaryum |
+| `--demo` | Örnek veriyle çalışır |
+| `--labels big\|all\|off`, `--no-panel` | Etiketler ve panel |
+| `--hour 0-24` | Günün saatini sabitler |
+| `--fps N` | Kare sınırı (duvar kâğıdında varsayılan 30); ekranın yenileme hızının tam bölenine oturtulur |
+| `--scale 0.3-1` | Sahne çizim ölçeği; yavaş ekran kartlarında düşür (yetişemezse kendisi de düşürür) |
+| `--lang tr\|en` | Arayüz dili; verilmezse Windows'un görüntüleme dili |
+| `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
+| `/s` | Ekran koruyucu: dosyayı `pc-aquarium.scr` adıyla kopyalayıp sağ tık → Yükle |
+
+## Dil
+
+Bütün metinler (panel, bilgi kartı, bildirimler, simge menüsü, ileti kutuları, komut satırı çıktısı)
+Windows'un görüntüleme diline uyar: Windows Türkçeyse Türkçe, başka her dilde İngilizce.
+
+Dil çalışırken de değiştirilebilir: `G` tuşu Türkçe ile İngilizce arasında geçer; bildirim alanındaki
+simgenin menüsünde "Windows'un dili / Türkçe / English" seçenekleri vardır. Seçim hatırlanır
+(`%APPDATA%\PC Aquarium\settings.txt`). Yalnızca tek çalıştırma için `--lang tr` ya da `--lang en`
+kullanılabilir. Sayılar da dile göre yazılır (`2,70 GB` / `2.70 GB`).
+
+## Gizlilik
+
+Hiçbir veri bilgisayardan dışarı gönderilmez. Program yalnızca çalışan süreçlerin adını, bellek ve
+işlemci kullanımını ve açık TCP bağlantılarını okur. Bağlantıların ülkesi, uygulamaya gömülü tabloda
+aranır: IP Geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0). İçerik dağıtım ağlarında (Cloudflare,
+Google) tablo, sunucunun gerçek yerini değil adresin kayıtlı olduğu ülkeyi gösterir.
+
+## Derleme
+
+Rust (MSVC araç zinciri) gerekir:
+
+```
+cargo build --release
+cargo test
+```
+
+Olağan derlemede exe'nin içinde ev ve proje klasörlerinin yolları kalır (kütüphanelerin hata
+iletilerinin parçasıdır). Yayımlanacak dosyayı bunlar olmadan derlemek için:
+
+```
+powershell -File tools\release.ps1
+```
+
+Ülke tablosunu yenilemek için DB-IP'nin "IP to Country Lite" CSV dosyasını indirip:
+
+```
+cargo run --release --bin geoprep -- dbip-country-lite-YYYY-AA.csv assets/ipcountry.bin
+```
+
+## Ölçümler ve sınırlar
+
+AMD Radeon 780M (tümleşik ekran kartı), 1920×1080: pencere ve tam ekranda saniyede 60 kare, duvar
+kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin yaklaşık %5'i ve 470 MB bellek. Masaüstü başka bir
+pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum iki ekrana yayılmışsa ikisi de kaplıyken).
+İki ekrana yayılmış (3840×1084) duvar kâğıdı da saniyede 30 kareyi tutar; sahne 0,82 ölçekle çizilir.
+
+- Kare sınırı ekranın yenilemesine kilitlenir: 60 Hz ekranda 30 kare, her kare tam iki yenileme
+  boyunca gösterilir (yalnızca zamanlayıcıyla sınırlansaydı bazı kareler bir, bazıları üç yenileme
+  görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
+  sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare).
+- Yalnızca Windows 10/11. Duvar kâğıdı modu Windows 11 (derleme 26300) üzerinde denendi; masaüstü
+  katmanlarının dizilişi Windows sürümüne göre değişir, eski düzen de desteklenir ama denenmedi.
+- Balıklar ve sahne kodla üretilir (hazır model ya da doku yok); yakın çekimde fotoğraf gerçekliğinde değildir.
+
+## Lisans
+
+PC Aquarium [MIT lisansı](LICENSE) ile yayımlanır: lisans metni yanında kaldığı sürece serbestçe
+kullanabilir, değiştirebilir ve paylaşabilirsin. Ülke tablosu kendi lisansını (CC BY 4.0) korur;
+kullanılan Rust kütüphaneleri de öyle, listesi [THIRD-PARTY.md](THIRD-PARTY.md) dosyasındadır.

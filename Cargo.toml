@@ -1,0 +1,52 @@
+[package]
+name = "pc-aquarium"
+version = "0.1.0"
+edition = "2021"
+description = "PC Aquarium: every running program is a fish"
+readme = "README.md"
+license = "MIT"
+keywords = ["aquarium", "wallpaper", "wgpu", "windows", "system-monitor"]
+categories = ["visualization", "graphics"]
+default-run = "pc-aquarium"
+
+[dependencies]
+wgpu = "24"
+winit = "0.30"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.29", features = ["bytemuck"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "network"] }
+fontdue = "0.9"
+png = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Performance",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Console",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+    "Win32_Globalization",
+    "Win32_Security",
+] }
+
+# Geliştirme derlemesinde de akıcı çalışsın diye bağımlılıklar optimize edilir.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+strip = true

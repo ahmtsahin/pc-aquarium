@@ -1,0 +1,327 @@
+//! Bildirim alanı simgesi ve sağ tık menüsü.
+//!
+//! Duvar kâğıdı modunda pencere klavye ve fare almaz; ayarlara ve çıkışa buradan ulaşılır.
+//! Simge kendi iş parçacığında, gizli bir pencereyle çalışır.
+
+use crate::sys::screens::{self, Choice, Screen};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayCmd {
+    ToggleWallpaper,
+    Fullscreen,
+    Labels,
+    Panel,
+    TimeOfDay,
+    Demo,
+    Screenshot,
+    Autostart,
+    /// Dil: Windows'un dili / Türkçe / İngilizce.
+    LangAuto,
+    LangTr,
+    LangEn,
+    /// Akvaryumun gösterileceği ekran (`screens::Choice::code`: 255 hepsi, ötekiler ekran numarası).
+    Screen(u8),
+    /// Windows ekran düzeninin değiştiğini bildirdi (ekran takıldı, çıkarıldı, çözünürlük değişti).
+    DisplaysChanged,
+    Quit,
+}
+
+/// Menüdeki onay işaretleri için uygulamanın durumu.
+pub const F_WALLPAPER: u32 = 1;
+pub const F_PANEL: u32 = 2;
+pub const F_DEMO: u32 = 4;
+pub const F_AUTOSTART: u32 = 8;
+pub const F_LANG_TR: u32 = 16;
+pub const F_LANG_EN: u32 = 32;
+/// Seçili ekranın kodu bayrakların 8-15. bitlerinde durur.
+pub const F_SCREEN_SHIFT: u32 = 8;
+
+/// Ekran alt menüsündeki öğelerin numaraları bundan sonra başlar.
+const SCREEN_ID: u32 = 100;
+
+const WM_TRAY: u32 = WM_APP + 1;
+
+struct State {
+    send: Box<dyn Fn(TrayCmd) + Send>,
+    flags: Arc<AtomicU32>,
+    nid: NOTIFYICONDATAW,
+    taskbar_created: u32,
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Menüyü verilen dilde ve durumda kurar. Ekran alt menüsü yalnızca birden çok ekran varken eklenir.
+unsafe fn build_menu(flags: u32, turkish: bool, screens: &[Screen]) -> HMENU {
+    let t = |tr: &str, en: &str| wide(if turkish { tr } else { en });
+    let check = |bit: u32| if flags & bit != 0 { MF_CHECKED } else { MF_UNCHECKED };
+    let menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | check(F_WALLPAPER), 1, t("Duvar kâğıdı modu", "Wallpaper mode").as_ptr());
+    AppendMenuW(menu, MF_STRING, 2, t("Tam ekran pencere", "Fullscreen window").as_ptr());
+    // Birden çok ekran varsa: akvaryum hangisinde (ya da hepsinde) gösterilsin?
+    let count = screens.len() as u32;
+    if count >= 2 {
+        let sub = CreatePopupMenu();
+        for i in 0..screens.len() {
+            AppendMenuW(sub, MF_STRING, (SCREEN_ID + 1) as usize + i, wide(&screens::describe(screens, i, turkish)).as_ptr());
+        }
+        AppendMenuW(sub, MF_STRING, (SCREEN_ID + 1 + count) as usize, t("Bütün ekranlar (tek geniş akvaryum)", "All screens (one wide aquarium)").as_ptr());
+        let checked = match Choice::from_code((flags >> F_SCREEN_SHIFT) as u8).effective(screens.len()) {
+            Choice::One(n) => n as u32,
+            Choice::All => count + 1,
+        };
+        CheckMenuRadioItem(sub, SCREEN_ID + 1, SCREEN_ID + 1 + count, SCREEN_ID + checked, MF_BYCOMMAND);
+        // Alt menü, ana menüyle birlikte yok edilir.
+        AppendMenuW(menu, MF_POPUP, sub as usize, t("Ekran", "Screen").as_ptr());
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    AppendMenuW(menu, MF_STRING | check(F_PANEL), 4, t("Bilgi paneli", "Info panel").as_ptr());
+    AppendMenuW(menu, MF_STRING, 3, t("Etiketler: büyükler / hepsi / kapalı", "Labels: big / all / off").as_ptr());
+    AppendMenuW(menu, MF_STRING, 5, t("Günün saati: otomatik / sabah / öğle / akşam / gece", "Time of day: auto / morning / noon / sunset / night").as_ptr());
+    AppendMenuW(menu, MF_STRING | check(F_DEMO), 6, t("Demo verisi (kendi programlarını gizle)", "Demo data (hide your own programs)").as_ptr());
+    AppendMenuW(menu, MF_STRING, 7, t("Ekran görüntüsü kaydet", "Save a screenshot").as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    let auto = if flags & (F_LANG_TR | F_LANG_EN) == 0 { MF_CHECKED } else { MF_UNCHECKED };
+    AppendMenuW(menu, MF_STRING | auto, 10, t("Dil: Windows'un dili", "Language: follow Windows").as_ptr());
+    AppendMenuW(menu, MF_STRING | check(F_LANG_TR), 11, wide("Türkçe").as_ptr());
+    AppendMenuW(menu, MF_STRING | check(F_LANG_EN), 12, wide("English").as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    AppendMenuW(menu, MF_STRING | check(F_AUTOSTART), 8, t("Windows açılınca duvar kâğıdı olarak başlat", "Start as wallpaper when Windows starts").as_ptr());
+    AppendMenuW(menu, MF_STRING, 9, t("Çıkış", "Quit").as_ptr());
+    menu
+}
+
+/// Seçilen menü öğesinin numarasından komuta. `screen_count`, menü kurulurken bağlı olan ekran sayısıdır.
+fn command_for(id: i32, screen_count: u32) -> Option<TrayCmd> {
+    match id {
+        1 => Some(TrayCmd::ToggleWallpaper),
+        2 => Some(TrayCmd::Fullscreen),
+        3 => Some(TrayCmd::Labels),
+        4 => Some(TrayCmd::Panel),
+        5 => Some(TrayCmd::TimeOfDay),
+        6 => Some(TrayCmd::Demo),
+        7 => Some(TrayCmd::Screenshot),
+        8 => Some(TrayCmd::Autostart),
+        9 => Some(TrayCmd::Quit),
+        10 => Some(TrayCmd::LangAuto),
+        11 => Some(TrayCmd::LangTr),
+        12 => Some(TrayCmd::LangEn),
+        n if screen_count >= 2 && n > SCREEN_ID as i32 && n <= (SCREEN_ID + screen_count + 1) as i32 => {
+            let k = (n - SCREEN_ID as i32) as u32;
+            Some(TrayCmd::Screen(if k > screen_count { Choice::All.code() } else { k as u8 }))
+        }
+        _ => None,
+    }
+}
+
+unsafe fn show_menu(hwnd: HWND, st: &State) {
+    // Menü her açılışta geçerli dilde ve o an bağlı ekranlarla kurulur.
+    let screens = screens::list();
+    let menu = build_menu(st.flags.load(Ordering::Relaxed), crate::sys::is_turkish(), &screens);
+    let mut pt = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut pt);
+    // Menü, dışına tıklanınca kapanabilsin diye pencere öne alınır.
+    SetForegroundWindow(hwnd);
+    let id = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, null());
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    if let Some(c) = command_for(id, screens.len() as u32) {
+        (st.send)(c);
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let st = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+    if !st.is_null() {
+        let st = &*st;
+        if msg == WM_TRAY {
+            match lparam as u32 {
+                WM_RBUTTONUP | WM_CONTEXTMENU | WM_LBUTTONUP => show_menu(hwnd, st),
+                WM_LBUTTONDBLCLK => (st.send)(TrayCmd::ToggleWallpaper),
+                _ => {}
+            }
+            return 0;
+        }
+        // Ekran takıldı, çıkarıldı ya da çözünürlük değişti: duvar kâğıdı yeniden yerleşsin.
+        if msg == WM_DISPLAYCHANGE {
+            (st.send)(TrayCmd::DisplaysChanged);
+        }
+        // Gezgin yeniden başlarsa simge kaybolur; yeniden eklenir.
+        if msg == st.taskbar_created && msg != 0 {
+            Shell_NotifyIconW(NIM_ADD, &st.nid);
+            return 0;
+        }
+        if msg == WM_DESTROY {
+            Shell_NotifyIconW(NIM_DELETE, &st.nid);
+            PostQuitMessage(0);
+            return 0;
+        }
+    }
+    if msg == WM_CLOSE {
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+pub struct Tray {
+    hwnd: isize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Tray {
+    /// Simgeyi oluşturur. `send`, menüden bir komut seçildiğinde simgenin iş parçacığında çağrılır.
+    pub fn spawn(flags: Arc<AtomicU32>, send: Box<dyn Fn(TrayCmd) + Send>) -> Option<Tray> {
+        let (tx, rx) = std::sync::mpsc::channel::<isize>();
+        let thread = std::thread::Builder::new()
+            .name("tray".into())
+            .spawn(move || unsafe {
+                let hinst = GetModuleHandleW(null());
+                let class = wide("PcAquariumTray");
+                let wc = WNDCLASSW {
+                    style: 0,
+                    lpfnWndProc: Some(wndproc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: hinst,
+                    hIcon: null_mut(),
+                    hCursor: null_mut(),
+                    hbrBackground: null_mut(),
+                    lpszMenuName: null(),
+                    lpszClassName: class.as_ptr(),
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(0, class.as_ptr(), wide("PC Aquarium").as_ptr(), WS_OVERLAPPED, 0, 0, 0, 0, null_mut(), null_mut(), hinst, null());
+                if hwnd.is_null() {
+                    let _ = tx.send(0);
+                    return;
+                }
+
+                // Simge: 32×32, BGRA, yukarıdan aşağı.
+                let rgba = super::icon_rgba(32);
+                let mut bgra = rgba.clone();
+                for p in bgra.chunks_exact_mut(4) {
+                    p.swap(0, 2);
+                }
+                let mask = vec![0u8; 32 * 4];
+                let icon = CreateIcon(hinst, 32, 32, 1, 32, mask.as_ptr(), bgra.as_ptr());
+
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd;
+                nid.uID = 1;
+                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+                nid.uCallbackMessage = WM_TRAY;
+                nid.hIcon = icon;
+                // İpucu yalnızca uygulamanın adıdır: dil değişse de doğru kalır.
+                let tip = wide("PC Aquarium");
+                for (i, c) in tip.iter().take(127).enumerate() {
+                    nid.szTip[i] = *c;
+                }
+                let state = Box::new(State { send, flags, nid, taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) });
+                let ptr = Box::into_raw(state);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+                let added = Shell_NotifyIconW(NIM_ADD, &(*ptr).nid) != 0;
+                note!("bildirim alanı simgesi: {}", "notification-area icon: {}", if added { crate::sys::tr("eklendi", "added") } else { crate::sys::tr("eklenemedi", "could not be added") });
+                let _ = tx.send(hwnd as isize);
+
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(ptr));
+                if !icon.is_null() {
+                    DestroyIcon(icon);
+                }
+            })
+            .ok()?;
+        match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+            Ok(h) if h != 0 => Some(Tray { hwnd: h, thread: Some(thread) }),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_screens() -> [Screen; 2] {
+        [Screen { x: 0, y: 0, w: 1920, h: 1080, primary: true }, Screen { x: 1920, y: 4, w: 1920, h: 1080, primary: false }]
+    }
+
+    #[test]
+    fn menu_items_map_back_to_commands() {
+        assert_eq!(command_for(1, 2), Some(TrayCmd::ToggleWallpaper));
+        assert_eq!(command_for(9, 2), Some(TrayCmd::Quit));
+        assert_eq!(command_for(12, 1), Some(TrayCmd::LangEn));
+        assert_eq!(command_for(101, 2), Some(TrayCmd::Screen(1)));
+        assert_eq!(command_for(102, 2), Some(TrayCmd::Screen(2)));
+        assert_eq!(command_for(103, 2), Some(TrayCmd::Screen(Choice::All.code())));
+        assert_eq!(command_for(104, 2), None);
+        assert_eq!(command_for(104, 3), Some(TrayCmd::Screen(Choice::All.code())));
+        // Tek ekranda ekran alt menüsü yoktur; menü seçim yapılmadan kapanırsa numara 0 gelir.
+        assert_eq!(command_for(101, 1), None);
+        assert_eq!(command_for(0, 2), None);
+    }
+
+    #[test]
+    fn the_screen_submenu_lists_every_screen_and_marks_the_current_one() {
+        let text = |menu: HMENU, id: u32| -> String {
+            let mut buf = [0u16; 128];
+            let n = unsafe { GetMenuStringW(menu, id, buf.as_mut_ptr(), buf.len() as i32, MF_BYCOMMAND) };
+            String::from_utf16_lossy(&buf[..n.max(0) as usize])
+        };
+        let screens = two_screens();
+        // (seçim kodu, işaretli olması gereken öğe): olmayan bir ekran seçiliyse ana ekran işaretlenir.
+        for (code, marked) in [(1u32, 101u32), (2, 102), (255, 103), (7, 101)] {
+            unsafe {
+                let menu = build_menu((code << F_SCREEN_SHIFT) | F_WALLPAPER, false, &screens);
+                let sub = (0..GetMenuItemCount(menu)).map(|i| GetSubMenu(menu, i)).find(|m| !m.is_null()).expect("ekran alt menüsü yok");
+                assert_eq!(GetMenuItemCount(sub), 3);
+                for id in 101..=103u32 {
+                    assert_eq!(GetMenuState(sub, id, MF_BYCOMMAND) & MF_CHECKED != 0, id == marked, "seçim {code}: öğe {id}");
+                }
+                assert_eq!(text(sub, 101), "Main screen (1920×1080)");
+                assert_eq!(text(sub, 102), "Screen 2, right (1920×1080)");
+                assert_eq!(text(sub, 103), "All screens (one wide aquarium)");
+                // Öteki öğeler yerinde: duvar kâğıdı işaretli, çıkış var.
+                assert!(GetMenuState(menu, 1, MF_BYCOMMAND) & MF_CHECKED != 0);
+                assert_eq!(text(menu, 9), "Quit");
+                DestroyMenu(menu);
+            }
+        }
+        unsafe {
+            // Türkçe menü.
+            let menu = build_menu(2 << F_SCREEN_SHIFT, true, &screens);
+            let sub = (0..GetMenuItemCount(menu)).map(|i| GetSubMenu(menu, i)).find(|m| !m.is_null()).expect("ekran alt menüsü yok");
+            assert_eq!(text(sub, 102), "2. ekran, sağda (1920×1080)");
+            assert_eq!(text(sub, 103), "Bütün ekranlar (tek geniş akvaryum)");
+            DestroyMenu(menu);
+            // Tek ekranda alt menü eklenmez.
+            let menu = build_menu(0, true, &screens[..1]);
+            assert!((0..GetMenuItemCount(menu)).all(|i| GetSubMenu(menu, i).is_null()));
+            assert_eq!(text(menu, 9), "Çıkış");
+            DestroyMenu(menu);
+        }
+    }
+}

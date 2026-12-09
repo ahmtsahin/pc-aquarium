@@ -1,0 +1,412 @@
+//! Duvar kâğıdı modu: pencereyi masaüstü simgelerinin arkasına yerleştirir.
+//!
+//! Windows'un masaüstü, "Progman" penceresi ve onun katmanlarından oluşur. Progman'a 0x052C
+//! iletisi gönderilince simgelerin arkasında boş bir "WorkerW" katmanı açılır; canlı duvar
+//! kâğıtları oraya yerleşir. Katmanların dizilişi Windows sürümüne göre değişir:
+//!
+//! * Eski düzen: simgeler üst düzey bir WorkerW'nin içindedir, arkasında ikinci bir üst düzey
+//!   WorkerW durur. Pencere bu ikincisinin çocuğu yapılır.
+//! * Yeni düzen (Windows 11 24H2 ve sonrası): simgeler de WorkerW de Progman'ın çocuğudur.
+//!   Pencere ya o WorkerW'nin içine konur ya da Progman'ın çocuğu yapılıp simgelerin hemen
+//!   altına dizilir.
+
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[link(name = "user32")]
+extern "system" {
+    fn PrintWindow(hwnd: HWND, hdc: *mut c_void, flags: u32) -> BOOL;
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+pub fn class_of(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Strategy {
+    /// Simgelerin arkasındaki WorkerW katmanının içine yerleş.
+    WorkerW,
+    /// Progman'ın çocuğu ol, simgelerin hemen altına dizil (katmanlı pencere olarak).
+    Progman,
+}
+
+pub struct Desktop {
+    pub progman: HWND,
+    /// Simgelerin bulunduğu pencere.
+    pub def_view: HWND,
+    /// Simgelerin arkasındaki katman.
+    pub workerw: HWND,
+    /// Yeni düzen: katmanlar Progman'ın çocuğu.
+    pub nested: bool,
+}
+
+struct Search {
+    def_view: HWND,
+    workerw: HWND,
+}
+
+unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let found = &mut *(lparam as *mut Search);
+    let view = FindWindowExW(hwnd, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null());
+    if !view.is_null() {
+        found.def_view = view;
+        // Simgeleri taşıyan pencereden sonraki WorkerW, simgelerin arkasındaki katmandır.
+        found.workerw = FindWindowExW(null_mut(), hwnd, wide("WorkerW").as_ptr(), null());
+    }
+    1
+}
+
+pub fn find_desktop() -> Option<Desktop> {
+    unsafe {
+        let progman = FindWindowW(wide("Progman").as_ptr(), null());
+        if progman.is_null() {
+            return None;
+        }
+        // Simgelerin arkasındaki katmanı açtır. Katman zaten varsa hiçbir şey olmaz.
+        let mut result = 0usize;
+        SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &mut result);
+        SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_NORMAL, 1000, &mut result);
+
+        let view = FindWindowExW(progman, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null());
+        let worker = FindWindowExW(progman, null_mut(), wide("WorkerW").as_ptr(), null());
+        if !view.is_null() && !worker.is_null() {
+            return Some(Desktop { progman, def_view: view, workerw: worker, nested: true });
+        }
+        let mut found = Search { def_view: null_mut(), workerw: null_mut() };
+        EnumWindows(Some(enum_top), &mut found as *mut Search as LPARAM);
+        if found.def_view.is_null() {
+            found.def_view = view;
+        }
+        Some(Desktop { progman, def_view: found.def_view, workerw: found.workerw, nested: false })
+    }
+}
+
+pub struct Attached {
+    pub strategy: Strategy,
+    pub nested: bool,
+}
+
+/// Pencereyi masaüstünün arkasına yerleştirir. `rect`: ekran koordinatlarında (x, y, genişlik, yükseklik).
+pub fn attach(hwnd: HWND, rect: (i32, i32, i32, i32), prefer: Option<Strategy>) -> Result<Attached, String> {
+    let d = find_desktop().ok_or_else(|| super::tr("Masaüstü penceresi bulunamadı.", "Could not find the desktop window.").to_string())?;
+    let mut strategy = prefer.unwrap_or(Strategy::WorkerW);
+    if d.workerw.is_null() {
+        strategy = Strategy::Progman;
+    }
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !(WS_POPUP as isize) & !(WS_CAPTION as isize) & !(WS_THICKFRAME as isize)) | WS_CHILD as isize);
+        let parent = match strategy {
+            Strategy::WorkerW => {
+                SetParent(hwnd, d.workerw);
+                d.workerw
+            }
+            Strategy::Progman => {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                SetParent(hwnd, d.progman);
+                d.progman
+            }
+        };
+        if GetParent(hwnd) != parent {
+            return Err(super::tr("Pencere masaüstüne bağlanamadı.", "Could not attach the window to the desktop.").to_string());
+        }
+        let mut origin = POINT { x: rect.0, y: rect.1 };
+        ScreenToClient(parent, &mut origin);
+        if strategy == Strategy::Progman && !d.def_view.is_null() {
+            // Sıra: simgeler (üstte) → akvaryum → duran duvar kâğıdı (altta).
+            SetWindowPos(hwnd, d.def_view, origin.x, origin.y, rect.2, rect.3, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            if !d.workerw.is_null() {
+                SetWindowPos(d.workerw, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        } else {
+            SetWindowPos(hwnd, null_mut(), origin.x, origin.y, rect.2, rect.3, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        Ok(Attached { strategy, nested: d.nested })
+    }
+}
+
+/// Pencereyi masaüstü katmanından hemen ayırır. Pencerenin yok edilmesi olay döngüsüne
+/// bırakıldığı için (ve uygulama kapanırken hiç gerçekleşmeyebildiği için) son kare
+/// masaüstünde asılı kalmasın diye önce gizlenir ve bağı koparılır.
+pub fn detach(hwnd: HWND) {
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+        SetParent(hwnd, null_mut());
+    }
+}
+
+/// Masaüstünü yenileme yolları (hafiften ağıra).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Restore {
+    /// Pencereleri geçersiz kılıp yeniden çizdir.
+    Redraw,
+    /// Gezgine "duvar kâğıdı ayarı değişti" bildirimi gönder (ayar değişmez).
+    Notify,
+    /// Windows'tan kayıtlı duvar kâğıdını yeniden yüklemesini iste.
+    Reload,
+}
+
+/// Akvaryum kaldırıldıktan sonra masaüstünün eski görüntüsüne dönmesini sağlar.
+pub fn restore_desktop(how: Restore) {
+    let Some(d) = find_desktop_quiet() else { return };
+    unsafe {
+        match how {
+            Restore::Redraw => {
+                for w in [d.workerw, d.progman] {
+                    if !w.is_null() {
+                        RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    }
+                }
+            }
+            Restore::Notify => {
+                let mut result = 0usize;
+                SendMessageTimeoutW(d.progman, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER as usize, 0, SMTO_NORMAL, 2000, &mut result);
+            }
+            Restore::Reload => {
+                // Yol verilmeyince Windows, kayıtlı (kullanıcının seçtiği) duvar kâğıdını yeniden yükler.
+                SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, null_mut(), SPIF_UPDATEINIFILE);
+            }
+        }
+    }
+}
+
+/// Masaüstü katmanının bir bölgesinin ortalama rengi (tanılama).
+pub fn probe_mean(region: (i32, i32, i32, i32)) -> Option<(u32, u32, u32)> {
+    let d = find_desktop_quiet()?;
+    let root = if d.nested { d.progman } else { d.workerw };
+    let (_, _, px) = capture_region(root, region)?;
+    let n = (px.len() / 4).max(1) as u64;
+    let mut s = [0u64; 3];
+    for p in px.chunks_exact(4) {
+        for c in 0..3 {
+            s[c] += p[c] as u64;
+        }
+    }
+    Some(((s[0] / n) as u32, (s[1] / n) as u32, (s[2] / n) as u32))
+}
+
+/// `find_desktop` gibi, ama Progman'a ileti göndermeden yalnızca bakar.
+fn find_desktop_quiet() -> Option<Desktop> {
+    unsafe {
+        let progman = FindWindowW(wide("Progman").as_ptr(), null());
+        if progman.is_null() {
+            return None;
+        }
+        let view = FindWindowExW(progman, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null());
+        let worker = FindWindowExW(progman, null_mut(), wide("WorkerW").as_ptr(), null());
+        if !view.is_null() && !worker.is_null() {
+            return Some(Desktop { progman, def_view: view, workerw: worker, nested: true });
+        }
+        let mut found = Search { def_view: null_mut(), workerw: null_mut() };
+        EnumWindows(Some(enum_top), &mut found as *mut Search as LPARAM);
+        Some(Desktop { progman, def_view: found.def_view, workerw: found.workerw, nested: false })
+    }
+}
+
+/// İmleç masaüstünün üstündeyse (başka bir pencerenin değil) pencere içi konumu.
+pub fn cursor_on_desktop(own: HWND) -> Option<(i32, i32)> {
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return None;
+        }
+        let under = WindowFromPoint(pt);
+        if under.is_null() {
+            return None;
+        }
+        let class = class_of(under);
+        if under != own && !matches!(class.as_str(), "SysListView32" | "SHELLDLL_DefView" | "WorkerW" | "Progman") {
+            return None;
+        }
+        let mut local = pt;
+        ScreenToClient(own, &mut local);
+        Some((local.x, local.y))
+    }
+}
+
+pub fn left_button_down() -> bool {
+    // VK_LBUTTON = 1; en üst bit tuşun şu an basılı olduğunu gösterir.
+    (unsafe { GetAsyncKeyState(1) } as u16 & 0x8000) != 0
+}
+
+/// Bir pencere (sol, üst, sağ, alt) bir ekranı (x, y, genişlik, yükseklik) neredeyse tümüyle kaplıyor mu?
+fn covers(win: (i32, i32, i32, i32), screen: (i32, i32, i32, i32)) -> bool {
+    let w = (win.2.min(screen.0 + screen.2) - win.0.max(screen.0)).max(0) as f32;
+    let h = (win.3.min(screen.1 + screen.3) - win.1.max(screen.1)).max(0) as f32;
+    screen.2 > 0 && screen.3 > 0 && w * h >= 0.9 * screen.2 as f32 * screen.3 as f32
+}
+
+struct CoverSearch {
+    own: HWND,
+    foreground: HWND,
+    screens: Vec<(i32, i32, i32, i32)>,
+    covered: Vec<bool>,
+}
+
+unsafe extern "system" fn enum_cover(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam as *mut CoverSearch);
+    if hwnd == search.own || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return 1;
+    }
+    // Öndeki pencere ekranı kaplıyorsa yeter (tam ekran oyun, kenarlıksız pencere). Arkadaki
+    // pencerelerden yalnızca büyütülmüş, olağan pencereler sayılır: görünmez yardımcı pencereler
+    // ve saydam katmanlar masaüstünü gizlemez, onlar yüzünden akvaryum yavaşlatılmamalı.
+    if hwnd != search.foreground {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED) != 0 || IsZoomed(hwnd) == 0 {
+            return 1;
+        }
+    }
+    if matches!(class_of(hwnd).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "SysListView32" | "SHELLDLL_DefView") {
+        return 1;
+    }
+    // Başka bir sanal masaüstündeki ya da askıya alınmış uygulamaların pencereleri "görünür"
+    // sayılır ama ekranda değildir.
+    let mut cloaked = 0u32;
+    if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as *mut c_void, 4) >= 0 && cloaked != 0 {
+        return 1;
+    }
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if GetWindowRect(hwnd, &mut r) == 0 {
+        return 1;
+    }
+    for (i, screen) in search.screens.iter().enumerate() {
+        if covers((r.left, r.top, r.right, r.bottom), *screen) {
+            search.covered[i] = true;
+        }
+    }
+    1
+}
+
+/// Verilen ekranların her biri bir pencereyle (neredeyse) tümüyle kaplı mı?
+pub fn covered_screens(own: HWND, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
+    let mut search = CoverSearch { own, foreground: unsafe { GetForegroundWindow() }, screens: screens.to_vec(), covered: vec![false; screens.len()] };
+    unsafe { EnumWindows(Some(enum_cover), &mut search as *mut CoverSearch as LPARAM) };
+    search.covered
+}
+
+/// Akvaryumun göründüğü ekranların hepsi kaplıysa masaüstü görünmüyordur. Akvaryum iki ekrana
+/// yayılmışken biri açıkta kalıyorsa görünüyor sayılır.
+pub fn desktop_covered(own: HWND, screens: &[(i32, i32, i32, i32)]) -> bool {
+    !screens.is_empty() && covered_screens(own, screens).iter().all(|c| *c)
+}
+
+/// Bir pencerenin iç içe kaçıncı ataya kadar kimin çocuğu olduğunu yazar (tanılama için).
+pub fn describe(hwnd: HWND) -> String {
+    let mut out = String::new();
+    let mut cur = hwnd;
+    for _ in 0..6 {
+        if cur.is_null() {
+            break;
+        }
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe { GetWindowRect(cur, &mut r) };
+        let ex = unsafe { GetWindowLongPtrW(cur, GWL_EXSTYLE) } as u32;
+        out.push_str(&format!("{}[{},{} {}x{}{}] <- ", class_of(cur), r.left, r.top, r.right - r.left, r.bottom - r.top, if ex & WS_EX_LAYERED != 0 { " layered" } else { "" }));
+        cur = unsafe { GetParent(cur) };
+    }
+    out.trim_end_matches(" <- ").to_string()
+}
+
+/// Öz sınama: bir üst düzey pencereyi (masaüstü katmanını) Windows'a çizdirir ve istenen
+/// bölgesini RGBA olarak döndürür. Görüntü süreçten dışarı çıkmaz; yalnızca çizdiğimiz
+/// kareyle karşılaştırmak için kullanılır. `region`: ekran koordinatlarında (x, y, g, y).
+pub fn capture_region(root: HWND, region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        if root.is_null() {
+            return None;
+        }
+        let mut rr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetWindowRect(root, &mut rr);
+        let (rw, rh) = (rr.right - rr.left, rr.bottom - rr.top);
+        if rw <= 0 || rh <= 0 {
+            return None;
+        }
+        let screen = GetDC(null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = rw;
+        info.bmiHeader.biHeight = -rh; // yukarıdan aşağı
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let mut bits: *mut c_void = null_mut();
+        let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
+            return None;
+        }
+        let old = SelectObject(dc, bmp);
+        // 2 = PW_RENDERFULLCONTENT: ekran kartıyla çizilen içerik de yakalanır.
+        let ok = PrintWindow(root, dc, 2);
+        let mut out = None;
+        if ok != 0 {
+            let src = std::slice::from_raw_parts(bits as *const u8, (rw * rh * 4) as usize);
+            let (x0, y0) = (region.0 - rr.left, region.1 - rr.top);
+            let (w, h) = (region.2.min(rw - x0), region.3.min(rh - y0));
+            if x0 >= 0 && y0 >= 0 && w > 0 && h > 0 {
+                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                for y in 0..h {
+                    let row = (((y0 + y) * rw + x0) * 4) as usize;
+                    for p in src[row..row + (w * 4) as usize].chunks_exact(4) {
+                        rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+                    }
+                }
+                out = Some((w as u32, h as u32, rgba));
+            }
+        }
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(null_mut(), screen);
+        out
+    }
+}
+
+/// Pencerenin en üst atası (bağlandığı masaüstü katmanı).
+pub fn root_of(hwnd: HWND) -> HWND {
+    unsafe { GetAncestor(hwnd, GA_ROOT) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_covers_a_screen_only_when_it_hides_nearly_all_of_it() {
+        let screen = (1920, 4, 1920, 1080);
+        // Büyütülmüş pencere: kenarları ekranın biraz dışına taşar, görev çubuğunu açıkta bırakır.
+        assert!(covers((1912, -4, 3848, 1044), screen));
+        // Tam ekran.
+        assert!(covers((1920, 4, 3840, 1084), screen));
+        // Yarım ekran, öteki ekrandaki pencere, boş dikdörtgen.
+        assert!(!covers((1920, 4, 2880, 1084), screen));
+        assert!(!covers((0, 0, 1920, 1080), screen));
+        assert!(!covers((0, 0, 0, 0), screen));
+        // İki ekrana yayılmış dev pencere ikisini de kaplar.
+        assert!(covers((0, 0, 3840, 1084), screen) && covers((0, 0, 3840, 1084), (0, 0, 1920, 1080)));
+        assert!(!covers((0, 0, 100, 100), (0, 0, 0, 0)));
+    }
+
+    #[test]
+    fn no_screens_means_nothing_is_covered() {
+        assert!(!desktop_covered(null_mut(), &[]));
+        assert_eq!(covered_screens(null_mut(), &[(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]).len(), 2);
+    }
+}
