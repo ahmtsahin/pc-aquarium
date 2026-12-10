@@ -42,6 +42,8 @@ installer, no runtime, no account, no telemetry.
 - 🫧 **Bubbles are network connections.** Each one carries the flag of the country the connection
   goes to. Local network traffic gets a `LAN` bubble.
 - 🚪 **Open a program and its fish swims in** from the edge. Close it and the fish swims away.
+- 🐳 **Outgrow 2 GB and it becomes a whale.** A program that swells while you watch turns into a
+  humpback on the spot, and turns back once it slims down.
 
 <p align="center">
   <img src="media/species.jpg" width="100%" alt="The eleven species and the kinds of programs they stand for">
@@ -67,7 +69,8 @@ installer, no runtime, no account, no telemetry.
 All processes of one program become a single fish: Chrome's dozens of processes are one whale.
 Its memory is the sum of their private working sets, the number Task Manager shows in its Memory
 column. The biggest programs, and anything you have just opened, get a fish of their own; the
-small fry join the sardine school.
+small fry join the sardine school. The 2 GB rule follows a program while it runs: above 2 GB it
+turns into a whale, and below 1.6 GB it turns back into what it was.
 
 </details>
 
@@ -264,7 +267,7 @@ starts. The only data it carries is the IP-to-country table.
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 54 unit tests, from fish behaviour to the tray menu |
+| **Tests** | 55 unit tests, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 

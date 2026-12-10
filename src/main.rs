@@ -158,6 +158,9 @@ struct Cli {
     toggle_lang: bool,
     /// Tanılama: tek karede imlecin duracağı yer (piksel).
     cursor: Option<(f32, f32)>,
+    /// Tanılama: örnek verideki programların belleğini değiştir: (anahtar, MB, saniye), sırayla.
+    /// Tek karede her değişiklikten sonra o kadar süre yüzülür; senaryoda değişiklik o anda yapılır.
+    grow: Vec<(String, f32, f32)>,
     /// Tanılama: bu anahtarlı balığın hareketini izle ve özetle.
     trace: Option<String>,
     /// Tanılama: kare sınırını yenilemeye kilitleme, yalnızca zamanlayıcı kullan (karşılaştırma için).
@@ -204,6 +207,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
         saved_lang: saved.lang,
         toggle_lang: false,
         cursor: None,
+        grow: Vec::new(),
         trace: None,
         timer_pacing: false,
     };
@@ -307,6 +311,17 @@ fn parse_args() -> Result<Option<Cli>, String> {
                 cli.cursor = Some(parsed.ok_or_else(|| text2!("--cursor: 1650,157 gibi bir değer bekleniyordu, '{}' geldi", "--cursor: expected a value like 1650,157, got '{}'", v))?);
             }
             "--selftest-device-lost" => cli.selftest_lost = true,
+            "--grow" => {
+                let v = value("--grow")?;
+                // Virgülle ayrılmış adımlar: program=MB@saniye.
+                let step = |s: &str| {
+                    let (key, rest) = s.split_once('=')?;
+                    let (mem, secs) = rest.split_once('@').unwrap_or((rest, "3"));
+                    Some((key.trim().to_lowercase(), mem.trim().parse::<f32>().ok()?, secs.trim().parse::<f32>().ok()?.clamp(0.0, 600.0)))
+                };
+                let steps: Option<Vec<(String, f32, f32)>> = v.split(',').map(step).collect();
+                cli.grow = steps.ok_or_else(|| text2!("--grow: code=2300@3 gibi bir değer bekleniyordu, '{}' geldi", "--grow: expected a value like code=2300@3, got '{}'", v))?;
+            }
             "--hover" => cli.hover = Some(value("--hover")?),
             "--exit-after" => cli.exit_after = Some(number(value("--exit-after")?, "--exit-after")?),
             "--size" => {
@@ -524,10 +539,19 @@ fn run_reel(cli: &Cli, scene: &str) -> Result<(), String> {
     let mut out = std::io::BufWriter::with_capacity(1 << 22, stdout.lock());
     let mut spot: Option<(f32, f32)> = None;
     let mut clicked = [false; 2];
+    let mut grown = 0;
     for i in 0..frames {
         let t = i as f32 / fps;
         let mut cursor: Option<(f32, f32)> = None;
         let mut event = 0u32;
+        // Her senaryoda kullanılabilir: verilen anlarda programların belleği değişir.
+        while let Some((key, mem, at)) = cli.grow.get(grown) {
+            if t < *at {
+                break;
+            }
+            grown += 1;
+            core.demo_memory(key, *mem);
+        }
         match scene {
             "feed" => {
                 let (rest, a, b) = ((fw * 0.82, fh * 0.78), (fw * 0.40, fh * 0.34), (fw * 0.63, fh * 0.47));
@@ -592,6 +616,15 @@ fn run_shot(cli: &Cli, out: &str) -> Result<(), String> {
     if cli.feed {
         core.click(w as f32 * 0.4, h as f32 * 0.3, false);
         for _ in 0..100 {
+            core.tick(1.0 / 30.0);
+        }
+    }
+    for (key, mem, after) in &cli.grow {
+        // Bir programın belleği değişir, sonra verilen süre kadar yüzülür: dönüşüm bu arada olur.
+        if !core.demo_memory(key, *mem) {
+            note!("uyarı: örnek veride '{}' adlı program yok", "warning: the sample data has no program named '{}'", key);
+        }
+        for _ in 0..(*after * 30.0) as u32 {
             core.tick(1.0 / 30.0);
         }
     }

@@ -7,7 +7,8 @@ use crate::gfx::fishdraw::FishInstance;
 use crate::gfx::renderer::{BubbleInstance, Frame, Renderer};
 use crate::gfx::ui::Painter;
 use crate::gfx::{Globals, Gpu};
-use crate::hud::{self, Hud, Labels};
+use crate::fish::species::SpeciesId;
+use crate::hud::{self, Hud, Labels, ToastKind};
 use crate::lang::{self, Msg};
 use crate::scene::env::floor_height;
 use crate::scene::{self, Camera, SURFACE_Y};
@@ -268,17 +269,34 @@ impl Core {
             if joined.len() + left.len() <= 4 {
                 for name in joined {
                     let text = lang::fill(self.hud.t(Msg::JoinedTank), &[name]);
-                    self.hud.toast(text, true);
+                    self.hud.toast(text, ToastKind::Joined);
                 }
                 for name in left {
                     let text = lang::fill(self.hud.t(Msg::SwamAway), &[name]);
-                    self.hud.toast(text, false);
+                    self.hud.toast(text, ToastKind::Left);
                 }
             }
         }
+        let primed = self.primed;
         self.known = now;
         self.primed = true;
         self.world.apply_snapshot(snap);
+        // Çalışırken büyüyüp balinaya dönüşen program bildirilir (veri kaynağı değişirken değil).
+        for (key, species) in std::mem::take(&mut self.world.evolved) {
+            if let (true, SpeciesId::Whale, Some(name)) = (primed, species, self.known.get(&key)) {
+                let text = lang::fill(self.hud.t(Msg::BecameWhale), &[name]);
+                self.hud.toast(text, ToastKind::Grew);
+            }
+        }
+    }
+
+    /// Tanılama: örnek verideki bir programın belleğini (MB) değiştirir. Örnek veride değilse ya
+    /// da program yoksa `false`.
+    pub fn demo_memory(&mut self, key: &str, mem_mb: f32) -> bool {
+        match &mut self.source {
+            Source::Demo { demo, .. } => demo.set_memory(key, mem_mb),
+            _ => false,
+        }
     }
 
     fn poll_source(&mut self, dt: f32) -> Option<Snapshot> {

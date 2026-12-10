@@ -183,6 +183,18 @@ impl Demo {
         Demo { rng, items, time: 0.0, seq: 0 }
     }
 
+    /// Tanılama: bir programın belleğini (MB) değiştirir; program yoksa `false`. Büyüyen programın
+    /// balinaya dönüşmesini sınamak ve göstermek içindir.
+    pub fn set_memory(&mut self, key: &str, mem_mb: f32) -> bool {
+        match self.items.iter_mut().find(|it| !it.school && stem(it.name) == key) {
+            Some(it) => {
+                it.mem = mem_mb;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Zamanı `dt` saniye ilerletip yeni bir görüntü üretir.
     pub fn step(&mut self, dt: f32) -> Snapshot {
         self.time += dt;

@@ -55,6 +55,8 @@ pub struct Fish {
     bubble_timer: f32,
     exhaust_timer: f32,
     burst: f32,
+    /// Tür değiştiren balık bu kadar saniye daha parlar: göz dönüşümü kaçırmasın.
+    glow: f32,
     flee_from: Vec3,
     pending_flags: Vec<u16>,
     pub school: bool,
@@ -90,6 +92,8 @@ pub struct World {
     pub hovered: Option<u32>,
     /// Vurgulanan ülke: bu ülkeye bağlantısı olan bütün balıklar parlar (paneldeki bayrak).
     pub highlight: Option<u16>,
+    /// Son görüntülerde tür değiştiren programlar: (anahtar, yeni tür). Arayüz okuyup boşaltır.
+    pub evolved: Vec<(String, SpeciesId)>,
     species: Vec<Species>,
     rng: Rng,
     obstacles: Vec<Obstacle>,
@@ -108,6 +112,10 @@ pub struct World {
 
 /// Bu kadar bellek kullanan sıradan bir program da balina olur: "balina" en çok yer kaplayandır.
 pub const WHALE_MB: f32 = 2000.0;
+
+/// Çalışırken balinaya dönüşmüş bir program bunun altına inince eski türüne döner. Eşikten
+/// düşüktür ki belleği 2 GB çevresinde oynayan program durmadan tür değiştirmesin.
+pub const WHALE_BACK_MB: f32 = 1600.0;
 
 /// Tanınmayan programların türleri: adın özetine göre hep aynısı seçilir.
 const OTHERS: [SpeciesId; 7] = [SpeciesId::Bream, SpeciesId::BlueTang, SpeciesId::YellowTang, SpeciesId::Idol, SpeciesId::Bream, SpeciesId::Clown, SpeciesId::Bonito];
@@ -129,6 +137,19 @@ pub fn species_for(cat: Category, key: &str, mem_mb: f32) -> SpeciesId {
         Category::Core => SpeciesId::Grouper,
         Category::Graphics => SpeciesId::Manta,
         Category::Other => OTHERS[(h % 7) as usize], // tanınmayan program hep aynı türü alır
+    }
+}
+
+/// Yaşayan bir balığın, programının şimdiki belleğine göre olması gereken türü. Belleği büyüyüp
+/// eşiği aşan program balinaya dönüşür; dönüşmüş olan, belleği `WHALE_BACK_MB` altına inene dek
+/// balina kalır.
+pub fn species_now(current: SpeciesId, cat: Category, key: &str, mem_mb: f32) -> SpeciesId {
+    // Programın bellekten bağımsız, kendi türü. Tarayıcı gibi zaten balina olanlar geri dönmez.
+    let own = species_for(cat, key, 0.0);
+    if current == SpeciesId::Whale && own != SpeciesId::Whale && mem_mb >= WHALE_BACK_MB {
+        SpeciesId::Whale
+    } else {
+        species_for(cat, key, mem_mb)
     }
 }
 
@@ -172,6 +193,7 @@ impl World {
             snapshot: Snapshot::default(),
             hovered: None,
             highlight: None,
+            evolved: Vec::new(),
             species: ALL_SPECIES.iter().map(|id| species(*id)).collect(),
             rng: Rng::new(seed),
             obstacles,
@@ -292,6 +314,7 @@ impl World {
             bubble_timer: r.range(1.0, 7.0),
             exhaust_timer: r.range(0.0, 2.0),
             burst: 0.0,
+            glow: 0.0,
             flee_from: Vec3::ZERO,
             pending_flags: Vec::new(),
             school,
@@ -314,10 +337,27 @@ impl World {
             }
         }
         self.by_key.retain(|k, _| seen.contains_key(k.as_str()));
+        // Bu görüntüde tür değiştiren balıkların yeri ve boyu: kabarcık bulutu için.
+        let mut changed: Vec<(Vec3, f32)> = Vec::new();
         for e in &snap.entries {
             match self.by_key.get(&e.key).copied() {
                 Some(id) => {
                     if let Some(f) = self.fish.iter_mut().find(|f| f.id == id) {
+                        // Tür yalnızca doğarken seçilseydi, küçükken açılıp sonradan büyüyen program
+                        // hiç balina olamazdı. Sürü üyeleri sardalya kalır.
+                        let now = if f.school { f.species } else { species_now(f.species, e.category, &e.name, e.mem_mb) };
+                        if now != f.species {
+                            f.species = now;
+                            let beh = &self.species[now.index()].beh;
+                            // Model değişir ama boy sıçramaz: yeni tür eski boydan başlar, hedefine
+                            // doğru büyür ya da küçülür. Yalnızca yeni türün sınırlarına çekilir.
+                            f.len = f.len.clamp(beh.base_len * beh.min_scale, beh.base_len * beh.max_scale);
+                            // Yeni türün gezdiği derinliğe gitsin diye hedefi hemen yenilenir.
+                            f.goal_timer = 0.0;
+                            f.glow = 3.5;
+                            changed.push((f.pos, f.len));
+                            self.evolved.push((e.key.clone(), now));
+                        }
                         let sp = &self.species[f.species.index()];
                         f.target_len = target_len(sp, e.mem_mb);
                         f.activity = lerp(f.activity, activity_for(e.cpu), 0.6);
@@ -330,6 +370,14 @@ impl World {
                     }
                 }
                 None => self.spawn(e.clone(), !first),
+            }
+        }
+        // Dönüşüm bir kabarcık bulutunun içinde olur: model değişimi göze batmaz.
+        for (pos, len) in changed {
+            for _ in 0..(18 + (len * 4.0) as usize).min(44) {
+                let o = self.rng.in_sphere() * (0.4 + len * 0.3);
+                let r = self.rng.range(0.07, 0.22);
+                self.plain_bubble(pos + o, r);
             }
         }
         self.snapshot = snap;
@@ -562,6 +610,7 @@ impl World {
             let (want, want_speed, turn_boost) = steer[i];
             f.age += dt;
             f.burst = (f.burst - dt).max(0.0);
+            f.glow = (f.glow - dt).max(0.0);
             f.len = lerp(f.len, f.target_len, damp(0.6, dt));
 
             // Dönüş hızı boyla ters orantılıdır: küçük balık kıvrak, balina ağırdır.
@@ -615,7 +664,7 @@ impl World {
             f.roll = lerp(f.roll, (turn * 0.28).clamp(-0.5, 0.5), damp(3.0, dt));
             let scull = 2.2 + 3.5 * (1.0 - (f.speed / max_abs.max(0.1)).min(1.0));
             f.pect += scull * dt;
-            let lit = Some(f.id) == self.hovered || self.highlight.map(|c| f.info.countries.iter().any(|x| x.0 == c)).unwrap_or(false);
+            let lit = Some(f.id) == self.hovered || f.glow > 0.0 || self.highlight.map(|c| f.info.countries.iter().any(|x| x.0 == c)).unwrap_or(false);
             let target_hover = if lit { 1.0 } else { 0.0 };
             f.hover = lerp(f.hover, target_hover, damp(9.0, dt));
 
@@ -1061,6 +1110,52 @@ mod tests {
         run(&mut world, 40.0);
         assert!(world.fish.iter().all(|f| f.info.key != "eski"), "kapanan programın balığı hâlâ burada");
         assert_eq!(world.fish.len(), 1);
+    }
+
+    #[test]
+    fn a_program_that_outgrows_the_limit_turns_into_a_whale_and_back() {
+        let mut world = World::new(5, 16.0 / 9.0, Vec::new(), Vec3::new(4.4, -4.0, -3.4));
+        let snap = |mem: f32| snapshot(vec![entry("derleyici", Category::Dev, mem, 1.0), entry("tarayici", Category::Browser, 300.0, 1.0), entry("koruyucu", Category::Security, mem, 1.0)]);
+        let fish = |w: &World, key: &str| w.fish.iter().find(|f| f.info.key == key).map(|f| (f.species, f.len)).unwrap();
+        let swim = |w: &mut World, ticks: u32| {
+            for _ in 0..ticks {
+                w.update(1.0 / 30.0, &mut |_| 0);
+            }
+        };
+        world.apply_snapshot(snap(900.0));
+        swim(&mut world, 60);
+        let (species, before) = fish(&world, "derleyici");
+        assert_eq!(species, SpeciesId::Bonito);
+        assert!(world.evolved.is_empty());
+
+        // Eşiği aşınca olduğu yerde balinaya dönüşür: boy sıçramaz, kabarcık çıkar, sonra büyür.
+        let bubbles = world.bubbles.len();
+        world.apply_snapshot(snap(2100.0));
+        let (species, len) = fish(&world, "derleyici");
+        assert_eq!(species, SpeciesId::Whale);
+        assert!((len - before).abs() < 0.05, "boy sıçradı: {before} -> {len}");
+        assert!(world.bubbles.len() >= bubbles + 14, "dönüşümde kabarcık çıkmadı");
+        assert_eq!(world.evolved, vec![("derleyici".to_string(), SpeciesId::Whale)]);
+        swim(&mut world, 240);
+        assert!(fish(&world, "derleyici").1 > before * 1.6, "balina büyümedi");
+        // Türü belleğe bağlı olmayanlar olduğu gibi kalır.
+        assert_eq!(fish(&world, "koruyucu").0, SpeciesId::Shark);
+        assert_eq!(fish(&world, "tarayici").0, SpeciesId::Whale);
+
+        // Eşiğin biraz altında hâlâ balinadır: gidip gelmez.
+        world.evolved.clear();
+        world.apply_snapshot(snap(1800.0));
+        assert_eq!(fish(&world, "derleyici").0, SpeciesId::Whale);
+        assert!(world.evolved.is_empty());
+
+        // Yeterince küçülünce eski türüne döner ve o türün boyuna iner.
+        world.apply_snapshot(snap(1500.0));
+        let (species, len) = fish(&world, "derleyici");
+        assert_eq!(species, SpeciesId::Bonito);
+        let bonito = super::species(SpeciesId::Bonito).beh;
+        assert!(len <= bonito.base_len * bonito.max_scale + 1e-3, "palamut balina boyunda kaldı: {len}");
+        assert_eq!(world.evolved, vec![("derleyici".to_string(), SpeciesId::Bonito)]);
+        assert_eq!(fish(&world, "tarayici").0, SpeciesId::Whale);
     }
 
     #[test]

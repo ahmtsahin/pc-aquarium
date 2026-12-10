@@ -19,9 +19,19 @@ pub enum Labels {
 
 pub struct Toast {
     pub text: String,
-    /// true: program açıldı, false: kapandı.
-    pub joined: bool,
+    pub kind: ToastKind,
     pub age: f32,
+}
+
+/// Bildirimin konusu; solundaki işareti belirler.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    /// Program açıldı.
+    Joined,
+    /// Program kapandı.
+    Left,
+    /// Program büyüyüp balinaya dönüştü.
+    Grew,
 }
 
 const TOAST_LIFE: f32 = 5.5;
@@ -196,8 +206,8 @@ impl Hud {
         self.notice = Some((text, 2.6));
     }
 
-    pub fn toast(&mut self, text: String, joined: bool) {
-        self.toasts.push(Toast { text, joined, age: 0.0 });
+    pub fn toast(&mut self, text: String, kind: ToastKind) {
+        self.toasts.push(Toast { text, kind, age: 0.0 });
         if self.toasts.len() > 5 {
             self.toasts.remove(0);
         }
@@ -667,7 +677,11 @@ impl Hud {
             let w = p.measure(px, false, &t.text) + 46.0 * s;
             let x = v.area[0] + 22.0 * s;
             p.rect(x, y, w, h, h * 0.5, rgba(0x05121F, 0.74 * alpha));
-            let (sign, color) = if t.joined { ("+", GREEN) } else { ("–", RED) };
+            let (sign, color) = match t.kind {
+                ToastKind::Joined => ("+", GREEN),
+                ToastKind::Left => ("–", RED),
+                ToastKind::Grew => ("↑", WARM),
+            };
             p.rect(x + 6.0 * s, y + 5.0 * s, h - 10.0 * s, h - 10.0 * s, h, rgba(color, 0.9 * alpha));
             let sw = p.measure(px, true, sign);
             p.text(x + 6.0 * s + (h - 10.0 * s - sw) * 0.5, y + (h - p.line_height(px)) * 0.5 - 1.0, px, true, rgba(0x04121C, alpha), sign);

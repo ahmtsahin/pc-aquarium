@@ -25,7 +25,8 @@ ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çal
 
 Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır).
 Balığın belleği bu süreçlerin özel çalışma kümelerinin toplamıdır, yani Görev Yöneticisi'nin "Bellek"
-sütununda gösterdiği sayıdır.
+sütununda gösterdiği sayıdır. Çalışırken belleği 2 GB'ı aşan program olduğu yerde balinaya dönüşür;
+1,6 GB'ın altına inince eski türüne döner.
 Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Küçük balıklar köpekbalığından kaçar.
 
 ## Kullanım
