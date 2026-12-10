@@ -5,7 +5,9 @@
 //! kullanır.
 
 use crate::lang::{self, Lang, Msg};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 
 /// Dikdörtgen: (x, y, genişlik, yükseklik).
@@ -97,12 +99,15 @@ impl Choice {
 }
 
 /// Sıra: ana ekran başta, ötekiler soldan sağa, sonra yukarıdan aşağıya.
+#[cfg(any(windows, test))]
 pub fn order(screens: &mut [Screen]) {
     screens.sort_by_key(|s| (!s.primary, s.x, s.y));
 }
 
+#[cfg(windows)]
 const MONITORINFOF_PRIMARY: u32 = 1;
 
+#[cfg(windows)]
 unsafe extern "system" fn each(monitor: HMONITOR, _dc: HDC, _clip: *mut RECT, data: LPARAM) -> BOOL {
     let out = &mut *(data as *mut Vec<Screen>);
     let mut info: MONITORINFO = std::mem::zeroed();
@@ -117,11 +122,37 @@ unsafe extern "system" fn each(monitor: HMONITOR, _dc: HDC, _clip: *mut RECT, da
 }
 
 /// Bağlı ekranlar, numara sırasıyla.
+#[cfg(windows)]
 pub fn list() -> Vec<Screen> {
     let mut screens: Vec<Screen> = Vec::new();
     unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut screens as *mut Vec<Screen> as LPARAM) };
     order(&mut screens);
     screens
+}
+
+#[cfg(target_os = "macos")]
+pub fn list() -> Vec<Screen> {
+    list_with_ids().into_iter().map(|(s, _)| s).collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn display_id(index: usize) -> Option<u32> {
+    list_with_ids().get(index).map(|(_, id)| *id)
+}
+
+#[cfg(target_os = "macos")]
+fn list_with_ids() -> Vec<(Screen, u32)> {
+    let mut raw = vec![
+        super::macos_ffi::PaScreen { x: 0, y: 0, w: 0, h: 0, display_id: 0, primary: 0 };
+        64
+    ];
+    let n = unsafe { super::macos_ffi::pa_list_screens(raw.as_mut_ptr(), raw.len() as i32) };
+    let mut out: Vec<(Screen, u32)> = raw[..n.max(0) as usize]
+        .iter()
+        .map(|s| (Screen { x: s.x, y: s.y, w: s.w, h: s.h, primary: s.primary != 0 }, s.display_id))
+        .collect();
+    out.sort_by_key(|(s, _)| (!s.primary, s.x, s.y));
+    out
 }
 
 /// Seçime göre akvaryumun yerleşimi.

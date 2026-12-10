@@ -3,7 +3,7 @@
 //! Çalışan her program bir balıktır: belleği boyunu, işlemci kullanımı hızını belirler.
 //! Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan baloncuklar olarak yüzeye çıkar.
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 // Tanılama çıktıları ve hata iletileri için iki dilli metin makroları. Her biri önce Türkçe,
 // sonra İngilizce kalıbı alır: dil Türkçeyse Türkçesi, öteki bütün dillerde İngilizcesi yazılır.
@@ -54,14 +54,22 @@ use sys::settings::{self, Settings};
 use sys::tray::{Tray, TrayCmd, F_AUTOSTART, F_DEMO, F_LANG_SHIFT, F_PANEL, F_SCREEN_SHIFT, F_WALLPAPER};
 use sys::wallpaper::{self, Strategy};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+#[cfg(windows)]
+use winit::dpi::PhysicalPosition;
+use winit::dpi::{LogicalSize, PhysicalSize};
+#[cfg(target_os = "macos")]
+use winit::dpi::LogicalPosition;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
+#[cfg(target_os = "macos")]
+use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, MonitorHandleExtMacOS, WindowAttributesExtMacOS};
+#[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Fullscreen, Icon, Window, WindowId};
 
+#[cfg(not(target_os = "macos"))]
 const USAGE_TR: &str = "PC Aquarium — bilgisayarının akvaryumu
 
 Kullanım: pc-aquarium [seçenekler]
@@ -84,6 +92,7 @@ Tuşlar: L etiketler, H panel, T gün/gece, D demo, W duvar kâğıdı, F11 tam 
         M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür
         (duvar kâğıdında sağ tık Windows'un menüsünü açar; orada orta tık ürkütür).";
 
+#[cfg(not(target_os = "macos"))]
 const USAGE_EN: &str = "PC Aquarium — your computer's fish tank
 
 Usage: pc-aquarium [options]
@@ -105,6 +114,52 @@ Usage: pc-aquarium [options]
 Keys: L labels, H panel, T time of day, D demo, W wallpaper, F11 fullscreen,
       M screen, S save image, G language, Esc quit. Left click feeds, right click startles
       (as a wallpaper the right click opens Windows' own menu; there the middle click startles).";
+
+#[cfg(target_os = "macos")]
+const USAGE_TR: &str = "PC Aquarium — bilgisayarının akvaryumu
+
+Kullanım: pc-aquarium [seçenekler]
+
+  --wallpaper        Masaüstü simgelerinin arkasında, canlı duvar kâğıdı olarak aç
+  --fullscreen       Tam ekran aç
+  --monitor N        Kullanılacak ekran (1 ana ekran, 2, ...); verilmezse menüde seçilen
+  --span             Bütün ekranlara yay: tek geniş akvaryum
+  --demo             Gerçek programlar yerine örnek veriyle çalış
+  --labels KİP       Balık adları: big (büyükler), all (hepsi), off (kapalı)
+  --no-panel         Sistem özeti panelini gizle
+  --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
+  --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
+  --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
+  --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse macOS'unki)
+  --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
+  /s                 Ekran koruyucu kipinde aç
+
+Tuşlar: L etiketler, H panel, T gün/gece, D demo, W duvar kâğıdı, F / F11 tam ekran,
+        M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür
+        (duvar kâğıdında sağ tık masaüstü menüsünü açar; orada orta ya da Option+tık ürkütür).";
+
+#[cfg(target_os = "macos")]
+const USAGE_EN: &str = "PC Aquarium — your computer's fish tank
+
+Usage: pc-aquarium [options]
+
+  --wallpaper        Run as a live wallpaper behind the desktop icons
+  --fullscreen       Open fullscreen
+  --monitor N        Screen to use (1 is the main one, 2, ...); the menu choice by default
+  --span             Stretch across all screens: one wide aquarium
+  --demo             Use sample data instead of your real programs
+  --labels MODE      Fish names: big (largest only), all, off
+  --no-panel         Hide the system summary panel
+  --hour HOUR        Fix the time of day (0-24); the system clock by default
+  --fps N            Limit frames per second (30 by default as wallpaper)
+  --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
+  --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (macOS' own by default)
+  --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
+  /s                 Run in screensaver mode
+
+Keys: L labels, H panel, T time of day, D demo, W wallpaper, F / F11 fullscreen,
+      M screen, S save image, G language, Esc quit. Left click feeds, right click startles
+      (as a wallpaper the right click opens the desktop menu; there middle or Option+click startles).";
 
 /// Yardım metni, geçerli dilde.
 fn usage() -> &'static str {
@@ -281,7 +336,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
             // Tanılama: bağlı ekranları, yerleşimleri ve hangilerinin kaplı olduğunu yaz.
             "--screens" => {
                 let screens = sys::screens::list();
-                let covered = wallpaper::covered_screens(std::ptr::null_mut(), &screens.iter().map(|s| s.rect()).collect::<Vec<_>>());
+                let covered = wallpaper::covered_screens(0, &screens.iter().map(|s| s.rect()).collect::<Vec<_>>());
                 for (i, sc) in screens.iter().enumerate() {
                     tell!(
                         "{}: {} | konum {},{} | {}",
@@ -355,10 +410,13 @@ fn parse_args() -> Result<Option<Cli>, String> {
                 return Ok(None);
             }
             "--selftest-registry" => {
+                #[cfg(windows)]
                 match settings::registry_selftest() {
                     Ok(()) => tell!("kayıt defteri öz sınaması: tamam | açılışta başlatma şu an: {}", "registry self-test: ok | start with Windows is currently: {}", if settings::autostart_enabled() { sys::tr("açık", "on") } else { sys::tr("kapalı", "off") }),
                     Err(e) => tell!("kayıt defteri öz sınaması: HATA: {}", "registry self-test: ERROR: {}", e),
                 }
+                #[cfg(not(windows))]
+                tell!("açılışta başlatma şu an: {}", "autostart at login is currently: {}", if settings::autostart_enabled() { sys::tr("açık", "on") } else { sys::tr("kapalı", "off") });
                 return Ok(None);
             }
             "--selftest-wallpaper" => {
@@ -390,9 +448,22 @@ fn message_box(text: &str, error: bool) {
     if cfg!(debug_assertions) {
         return;
     }
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK};
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("PC Aquarium").as_ptr(), MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION }) };
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("PC Aquarium").as_ptr(), MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION }) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if unsafe { libc::isatty(libc::STDERR_FILENO) } == 0 {
+            if let Ok(c) = std::ffi::CString::new(text) {
+                unsafe { sys::macos_ffi::pa_message_box(c.as_ptr(), if error { 1 } else { 0 }) };
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (text, error);
 }
 
 /// Tek tek türleri yakından görmek için sınama görüntüsü.
@@ -734,7 +805,7 @@ struct Win {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     view_format: wgpu::TextureFormat,
-    hwnd: isize,
+    handle: isize,
     /// Duvar kâğıdı modunda kaplanan dikdörtgen (ekran koordinatı).
     rect: (i32, i32, i32, i32),
     /// Duvar kâğıdı modunda pencerenin içindeki ekranlar (ekran koordinatı).
@@ -829,9 +900,10 @@ struct App {
     failed: Option<String>,
 }
 
-fn hwnd_of(window: &Window) -> Result<isize, String> {
+fn window_handle_of(window: &Window) -> Result<isize, String> {
     match window.window_handle().map_err(|e| e.to_string())?.as_raw() {
         RawWindowHandle::Win32(h) => Ok(h.hwnd.get()),
+        RawWindowHandle::AppKit(h) => Ok(h.ns_view.as_ptr() as isize),
         _ => Err(sys::tr("Pencere tanıtıcısı alınamadı.", "Could not get the window handle.").to_string()),
     }
 }
@@ -839,7 +911,11 @@ fn hwnd_of(window: &Window) -> Result<isize, String> {
 fn pictures_path() -> std::path::PathBuf {
     let t = sys::local_time();
     let name = format!("pc-aquarium-{:04}{:02}{:02}-{:02}{:02}{:02}.png", t.0, t.1, t.2, t.3, t.4, t.5);
-    let dir = std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Pictures").join("PC Aquarium")).unwrap_or_else(|| std::path::PathBuf::from("."));
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE");
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME");
+    let dir = home.map(|p| std::path::PathBuf::from(p).join("Pictures").join("PC Aquarium")).unwrap_or_else(|| std::path::PathBuf::from("."));
     let _ = std::fs::create_dir_all(&dir);
     dir.join(name)
 }
@@ -919,28 +995,54 @@ impl App {
                 rect = layout.rect;
                 hud_area = if layout.parts.len() > 1 { Some(layout.hud) } else { None };
                 parts = layout.parts;
-                attrs = attrs.with_decorations(false).with_skip_taskbar(true).with_visible(false).with_active(false).with_position(PhysicalPosition::new(rect.0, rect.1)).with_inner_size(PhysicalSize::new(rect.2.max(1) as u32, rect.3.max(1) as u32));
+                #[cfg(windows)]
+                {
+                    attrs = attrs.with_decorations(false).with_skip_taskbar(true).with_visible(false).with_active(false).with_position(PhysicalPosition::new(rect.0, rect.1)).with_inner_size(PhysicalSize::new(rect.2.max(1) as u32, rect.3.max(1) as u32));
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    attrs = attrs
+                        .with_decorations(false)
+                        .with_has_shadow(false)
+                        .with_visible(false)
+                        .with_active(false)
+                        .with_position(LogicalPosition::new(rect.0 as f64, rect.1 as f64))
+                        .with_inner_size(LogicalSize::new(rect.2.max(1) as f64, rect.3.max(1) as f64));
+                }
             }
         }
+        #[cfg(target_os = "macos")]
+        if mode != Mode::Wallpaper {
+            wallpaper::set_regular_app(true);
+        }
         let window = Arc::new(el.create_window(attrs).map_err(|e| text2!("Pencere açılamadı: {}", "Could not open the window: {}", e))?);
-        let hwnd = hwnd_of(&window)?;
+        let handle = window_handle_of(&window)?;
         if mode == Mode::Wallpaper {
+            #[cfg(windows)]
             if self.cli.selftest && self.before.is_none() {
                 // Öz sınama: akvaryum eklenmeden önce masaüstü nasıl görünüyordu?
                 if let Some(d) = wallpaper::find_desktop() {
                     let root = if d.nested { d.progman } else { d.workerw };
-                    self.before = wallpaper::capture_region(root, rect).map(|c| (root as isize, rect, c.2));
+                    self.before = wallpaper::capture_region(root as isize, rect).map(|c| (root as isize, rect, c.2));
                 }
             }
-            let at = wallpaper::attach(hwnd as _, rect, self.cli.strategy)?;
-            note!("duvar kâğıdı: {:?} yerleşimi{} | {}", "wallpaper: {:?} placement{} | {}", at.strategy, if at.nested { sys::tr(" (iç içe masaüstü düzeni)", " (nested desktop layout)") } else { "" }, wallpaper::describe(hwnd as _));
+            let at = wallpaper::attach(handle, rect, self.cli.strategy)?;
+            note!("duvar kâğıdı: {:?} yerleşimi{} | {}", "wallpaper: {:?} placement{} | {}", at.strategy, if at.nested { sys::tr(" (iç içe masaüstü düzeni)", " (nested desktop layout)") } else { "" }, wallpaper::describe(handle));
         }
         if mode == Mode::Saver {
             window.set_cursor_visible(false);
         }
         let surface = self.instance.create_surface(window.clone()).map_err(|e| text2!("Çizim yüzeyi oluşturulamadı: {}", "Could not create the drawing surface: {}", e))?;
         let size = window.inner_size();
+        #[cfg(windows)]
         let (w, h) = if mode == Mode::Wallpaper { (rect.2.max(1) as u32, rect.3.max(1) as u32) } else { (size.width.max(1), size.height.max(1)) };
+        #[cfg(not(windows))]
+        let (w, h) = (size.width.max(1), size.height.max(1));
+        #[cfg(target_os = "macos")]
+        {
+            let sf = window.scale_factor();
+            hud_area = hud_area.map(|a| ((a.0 as f64 * sf).round() as i32, (a.1 as f64 * sf).round() as i32, (a.2 as f64 * sf).round() as i32, (a.3 as f64 * sf).round() as i32));
+        }
         let ui_scale = self.cli.opts.ui_scale.unwrap_or(window.scale_factor() as f32).clamp(0.75, 4.0);
 
         if self.core.is_none() {
@@ -977,10 +1079,12 @@ impl App {
         if mode == Mode::Wallpaper {
             core.hud.help = core.hud.help.max(if self.cli.opts.help { 12.0 } else { 0.0 });
         }
-        self.win = Some(Win { window, surface, config, view_format, hwnd, rect, parts });
+        self.win = Some(Win { window, surface, config, view_format, handle, rect, parts });
         self.mode = mode;
         self.hidden = false;
         self.saver_origin = None;
+        self.check_t = Instant::now();
+        self.covered = mode == Mode::Wallpaper && wallpaper::desktop_covered(handle, &self.win.as_ref().unwrap().parts);
         self.sync_flags();
         Ok(())
     }
@@ -992,8 +1096,16 @@ impl App {
             Choice::One(n) => n - 1,
             Choice::All => 0,
         };
-        let target = screens.get(index)?;
-        el.available_monitors().find(|m| m.position().x == target.x && m.position().y == target.y)
+        #[cfg(target_os = "macos")]
+        {
+            let did = sys::screens::display_id(index)?;
+            return el.available_monitors().find(|m| m.native_id() == did);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let target = screens.get(index)?;
+            el.available_monitors().find(|m| m.position().x == target.x && m.position().y == target.y)
+        }
     }
 
     /// Kalıcı ayarlar: bir sonraki açılışta da aynı görünüm.
@@ -1057,7 +1169,7 @@ impl App {
     fn close_window(&mut self) {
         let was_wallpaper = self.mode == Mode::Wallpaper && self.win.is_some();
         if let (Some(win), true) = (&self.win, was_wallpaper) {
-            wallpaper::detach(win.hwnd as _);
+            wallpaper::detach(win.handle);
         }
         self.win = None;
         if was_wallpaper {
@@ -1068,7 +1180,7 @@ impl App {
     fn switch(&mut self, el: &ActiveEventLoop, mode: Mode) {
         // Pencere ile tam ekran arasında aynı pencere kullanılır.
         if let (Some(win), true) = (&self.win, self.mode != Mode::Wallpaper && mode != Mode::Wallpaper) {
-            win.window.set_fullscreen(if mode == Mode::Window { None } else { Some(Fullscreen::Borderless(None)) });
+            win.window.set_fullscreen(if mode == Mode::Window { None } else { Some(Fullscreen::Borderless(self.monitor_for(el))) });
             self.mode = mode;
             return;
         }
@@ -1221,19 +1333,26 @@ impl App {
     /// Duvar kâğıdı modunda pencere fare almaz: imleç ve tıklamalar yoklanır.
     fn poll_desktop_input(&mut self, now: Instant) {
         let Some(win) = &self.win else { return };
-        let (hwnd, rect) = (win.hwnd, win.rect);
+        let (handle, bounds) = (win.handle, (win.config.width as i32, win.config.height as i32));
         if now.duration_since(self.check_t) > Duration::from_millis(1000) {
             self.check_t = now;
-            self.covered = wallpaper::desktop_covered(hwnd as _, &win.parts);
+            self.covered = wallpaper::desktop_covered(handle, &win.parts);
         }
         let Some(core) = &mut self.core else { return };
-        let pos = wallpaper::cursor_on_desktop(hwnd as _).filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < rect.2 && p.1 < rect.3);
+        if self.covered {
+            core.cursor = None;
+            self.left_tap.update(false, None, now);
+            self.middle_tap.update(false, None, now);
+            return;
+        }
+        let pos = wallpaper::cursor_on_desktop(handle).filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < bounds.0 && p.1 < bounds.1);
         core.cursor = pos.map(|p| (p.0 as f32, p.1 as f32));
-        if let Some((x, y)) = self.left_tap.update(wallpaper::left_button_down(), pos, now) {
+        if let Some((x, y)) = self.left_tap.update(wallpaper::feed_button_down(), pos, now) {
             core.click(x as f32, y as f32, false);
         }
         // Sağ tık masaüstünün kendi menüsünü açar; bu modda balıkları orta tık ürkütür.
-        if let Some((x, y)) = self.middle_tap.update(wallpaper::middle_button_down(), pos, now) {
+        // On macOS, Option+left-click also startles the fish.
+        if let Some((x, y)) = self.middle_tap.update(wallpaper::startle_button_down(), pos, now) {
             core.click(x as f32, y as f32, true);
         }
     }
@@ -1370,7 +1489,7 @@ impl App {
             self.selftest_done = true;
             let (w, h, mine) = core.shot();
             self.last_frame = Some(mine.clone());
-            match wallpaper::capture_region(wallpaper::root_of(win.hwnd as _), win.rect) {
+            match wallpaper::capture_region(wallpaper::root_of(win.handle), win.rect) {
                 Some((cw, ch, theirs)) if cw == w && ch == h => {
                     let (mut total, mut close, mut sum) = (0u32, 0u32, 0u64);
                     for gy in 0..27 {
@@ -1612,7 +1731,11 @@ impl ApplicationHandler<UserEvent> for App {
                     core.ui_scale = (scale_factor as f32).clamp(0.75, 4.0);
                 }
             }
-            WindowEvent::Occluded(occluded) => self.hidden = occluded,
+            WindowEvent::Occluded(occluded) => {
+                if !cfg!(target_os = "macos") || self.mode != Mode::Wallpaper {
+                    self.hidden = occluded;
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 if saver {
                     // Ekran koruyucu: fare belirgin biçimde oynarsa kapan.
@@ -1818,7 +1941,16 @@ fn main() {
         return;
     }
 
-    let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        if cli.mode == Mode::Wallpaper {
+            builder.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false);
+        } else if cli.exit_after.is_some() {
+            builder.with_activate_ignoring_other_apps(false);
+        }
+    }
+    let event_loop = match builder.build() {
         Ok(l) => l,
         Err(e) => {
             let text = text2!("Pencere sistemi başlatılamadı: {}", "Could not start the window system: {}", e);

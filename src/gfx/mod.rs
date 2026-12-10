@@ -56,10 +56,14 @@ pub struct Gpu {
 
 pub fn new_instance() -> wgpu::Instance {
     // Tanılama için `PC_AQUARIUM_BACKEND=dx12` ya da `vulkan` ile tek bir çizim arka ucu seçilebilir.
+    // On macOS, `PC_AQUARIUM_BACKEND=metal` selects Metal.
     let backends = match std::env::var("PC_AQUARIUM_BACKEND").unwrap_or_default().to_lowercase().as_str() {
         "dx12" => wgpu::Backends::DX12,
         "vulkan" => wgpu::Backends::VULKAN,
-        _ => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+        "metal" => wgpu::Backends::METAL,
+        _ if cfg!(target_os = "macos") => wgpu::Backends::METAL,
+        _ if cfg!(windows) => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+        _ => wgpu::Backends::PRIMARY,
     };
     wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, ..Default::default() })
 }
@@ -71,7 +75,13 @@ impl Gpu {
             force_fallback_adapter: false,
             compatible_surface: surface,
         }))
-        .ok_or_else(|| crate::sys::tr("Uygun bir ekran kartı bulunamadı (DirectX 12 ya da Vulkan gerekli).", "No suitable graphics card was found (DirectX 12 or Vulkan is required).").to_string())?;
+        .ok_or_else(|| {
+            if cfg!(target_os = "macos") {
+                crate::sys::tr("Uygun bir ekran kartı bulunamadı (Metal gerekli).", "No suitable graphics card was found (Metal is required).").to_string()
+            } else {
+                crate::sys::tr("Uygun bir ekran kartı bulunamadı (DirectX 12 ya da Vulkan gerekli).", "No suitable graphics card was found (DirectX 12 or Vulkan is required).").to_string()
+            }
+        })?;
         let limits = wgpu::Limits::default().using_resolution(adapter.limits());
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {

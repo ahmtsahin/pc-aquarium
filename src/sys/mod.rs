@@ -2,18 +2,99 @@
 
 pub mod demo;
 pub mod geo;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod net;
 pub mod procs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod screens;
 pub mod settings;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod tray;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod vsync;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod wallpaper;
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_ffi {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct PaScreen {
+        pub x: i32,
+        pub y: i32,
+        pub w: i32,
+        pub h: i32,
+        pub display_id: u32,
+        pub primary: u8,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct PaRect {
+        pub x: i32,
+        pub y: i32,
+        pub w: i32,
+        pub h: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct PaProcStat {
+        pub pid: u32,
+        pub start_abstime: u64,
+        pub cpu_time_ns: u64,
+        pub footprint: u64,
+    }
+
+    pub type PaTcpCb = unsafe extern "C" fn(
+        ctx: *mut std::ffi::c_void,
+        pid: u32,
+        is_v6: u8,
+        local_port: *const u8,
+        remote_ip: *const u8,
+        remote_port: *const u8,
+    );
+
+    pub type PaVsyncCb = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, vblank_ns: i64, period_ns: i64, hz: f64);
+    pub type PaTrayFillCb = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, builder: *mut std::ffi::c_void);
+    pub type PaTrayCmdCb = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, item_id: i32);
+    pub type PaTrayDisplayCb = unsafe extern "C" fn(ctx: *mut std::ffi::c_void);
+
+    extern "C" {
+        pub fn pa_local_time(out: *mut u16);
+        pub fn pa_qpc_ns() -> i64;
+        pub fn pa_self_memory_mb(resident_mb: *mut f32, footprint_mb: *mut f32);
+        pub fn pa_system_lang(buf: *mut std::ffi::c_char, cap: i32);
+        pub fn pa_sample_procs(out: *mut PaProcStat, max_count: i32) -> i32;
+        pub fn pa_proc_label(pid: i32, buf: *mut std::ffi::c_char, cap: i32) -> i32;
+        pub fn pa_tcp_connections(ctx: *mut std::ffi::c_void, cb: PaTcpCb);
+        pub fn pa_list_screens(out: *mut PaScreen, max_count: i32) -> i32;
+        pub fn pa_set_activation_policy(regular: u8);
+        pub fn pa_window_number(ns_view: *mut std::ffi::c_void) -> i32;
+        pub fn pa_attach_wallpaper(ns_view: *mut std::ffi::c_void, x: i32, y: i32, w: i32, h: i32) -> i32;
+        pub fn pa_detach_wallpaper(ns_view: *mut std::ffi::c_void);
+        pub fn pa_covered_screens(own_wid: i32, screens: *const PaRect, count: i32, out_covered: *mut u8);
+        pub fn pa_cursor_on_desktop(ns_view: *mut std::ffi::c_void, own_wid: i32, out_px_x: *mut f64, out_px_y: *mut f64) -> u8;
+        pub fn pa_mouse_buttons(out_left: *mut u8, out_middle: *mut u8, out_option: *mut u8);
+        pub fn pa_vsync_timing(out_hz: *mut f64, out_period_ns: *mut i64) -> u8;
+        pub fn pa_display_link_create(cb: PaVsyncCb, ctx: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        pub fn pa_display_link_set_running(dl: *mut std::ffi::c_void, running: u8);
+        pub fn pa_display_link_destroy(dl: *mut std::ffi::c_void);
+        pub fn pa_menu_add_submenu(builder: *mut std::ffi::c_void, title: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+        pub fn pa_menu_add_item(builder: *mut std::ffi::c_void, submenu: *mut std::ffi::c_void, title: *const std::ffi::c_char, tag: i32, checked: u8);
+        pub fn pa_menu_add_sep(builder: *mut std::ffi::c_void);
+        pub fn pa_tray_create(
+            icon_rgba: *const u8,
+            icon_size: i32,
+            ctx: *mut std::ffi::c_void,
+            fill_cb: PaTrayFillCb,
+            cmd_cb: PaTrayCmdCb,
+            display_cb: PaTrayDisplayCb,
+        ) -> *mut std::ffi::c_void;
+        pub fn pa_tray_destroy(ptr: *mut std::ffi::c_void);
+        pub fn pa_message_box(text: *const std::ffi::c_char, is_error: u8);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Category {
@@ -109,7 +190,14 @@ pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
     (st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
+    let mut out = [0u16; 6];
+    unsafe { macos_ffi::pa_local_time(out.as_mut_ptr()) };
+    (out[0], out[1], out[2], out[3], out[4], out[5])
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
     (2026, 1, 1, 13, 0, 0)
 }
@@ -196,7 +284,14 @@ pub fn process_memory_mb() -> (f32, f32) {
     (c.working_set as f32 / 1048576.0, c.private as f32 / 1048576.0)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn process_memory_mb() -> (f32, f32) {
+    let (mut res, mut foot) = (0.0f32, 0.0f32);
+    unsafe { macos_ffi::pa_self_memory_mb(&mut res, &mut foot) };
+    (res, foot)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn process_memory_mb() -> (f32, f32) {
     (0.0, 0.0)
 }
