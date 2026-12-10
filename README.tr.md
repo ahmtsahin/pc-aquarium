@@ -137,10 +137,15 @@ cargo run --release --bin geoprep -- dbip-country-lite-YYYY-AA.csv assets/ipcoun
 ## Ölçümler ve sınırlar
 
 AMD Radeon 780M (tümleşik ekran kartı), 1920×1080: pencere ve tam ekranda saniyede 60 kare, duvar
-kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin yaklaşık %5'i ve 470 MB bellek. Masaüstü başka bir
-pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum iki ekrana yayılmışsa ikisi de kaplıyken).
+kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin yaklaşık %6'sı ve yaklaşık 440 MB bellek, çoğu
+ekran kartı belleği. Masaüstü başka bir pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum
+iki ekrana yayılmışsa ikisi de kaplıyken).
 İki ekrana yayılmış (3840×1084) duvar kâğıdı da saniyede 30 kareyi tutar; sahne 0,82 ölçekle çizilir.
 
+- Bu belleğin çoğu balık dokuları ve çizilen kareler; tümleşik ekran kartında bunlar normal RAM'den
+  ayrılır. Görev Yöneticisi'nin Bellek sütunu bunu açılışta gösterir, Windows programın çalışma
+  kümesini kırpınca 15 MB civarına iner; Ayrıntılar sekmesindeki paylaşılan GPU belleği sütunu ise
+  saymaya devam eder.
 - Kare sınırı ekranın yenilemesine kilitlenir: 60 Hz ekranda 30 kare, her kare tam iki yenileme
   boyunca gösterilir (yalnızca zamanlayıcıyla sınırlansaydı bazı kareler bir, bazıları üç yenileme
   görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
