@@ -4,8 +4,8 @@
 
 **Bilgisayarının akvaryumu.** Çalışan her program bir balıktır: bellek kullanımı balığın boyunu,
 işlemci kullanımı yüzme hızını belirler. Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan
-baloncuklar olarak yüzeye çıkar. Rust ile yazılmış tek bir `.exe`; pencere, tam ekran, ekran koruyucu
-ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır.
+baloncuklar olarak yüzeye çıkar. Rust ile yazılmıştır; pencere, tam ekran, ekran koruyucu
+ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır (Windows ve macOS).
 
 ![Gündüz](media/day.jpg)
 
@@ -23,9 +23,10 @@ ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çal
 | Windows'un çekirdek süreçleri (Gezgin, kayıt defteri…) | Orfoz |
 | Ekran kartı ve çizim programları | Vatoz |
 
-Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır).
-Balığın belleği bu süreçlerin özel çalışma kümelerinin toplamıdır, yani Görev Yöneticisi'nin "Bellek"
-sütununda gösterdiği sayıdır. Çalışırken belleği 2 GB'ı aşan program olduğu yerde balinaya dönüşür;
+Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır;
+macOS'ta `.app` paketlerinin yardımcı süreçleri ana uygulamanın altında birleşir).
+Balığın belleği bu süreçlerin özel çalışma kümelerinin (macOS'ta fiziksel ayak izinin) toplamıdır;
+yani Görev Yöneticisi'nin ya da Etkinlik Monitörü'nün "Bellek" sütununda gösterdiği sayıdır. Çalışırken belleği 2 GB'ı aşan program olduğu yerde balinaya dönüşür;
 1,6 GB'ın altına inince eski türüne döner.
 Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Küçük balıklar köpekbalığından kaçar.
 
@@ -53,10 +54,10 @@ Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantıların
 (sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
 akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
 
-Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki balık simgesinin**
-menüsündedir. "Windows açılınca duvar kâğıdı olarak başlat" seçeneği de oradadır (programın o anki
+Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki / menü çubuğundaki balık simgesinin**
+menüsündedir. Açılışta duvar kâğıdı olarak başlatma seçeneği de oradadır (programın o anki
 konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar; sağ tık
-Windows'un kendi menüsünü açtığı için bu modda balıkları **orta tık** ürkütür.
+masaüstünün kendi menüsünü açtığı için bu modda balıkları **orta tık** (macOS'ta **Option+tık** da) ürkütür.
 
 ### Birden çok ekran
 
@@ -98,9 +99,9 @@ seçili dilde yazılır; sayılar da dile uyar (`2,70 GB` / `2.70 GB`).
 
 ![Sekiz dilde panel](media/languages.jpg)
 
-Dil çalışırken de değiştirilebilir: `G` tuşu sıradaki dile geçer; bildirim alanındaki simgenin
-menüsündeki **Dil** alt menüsünde bütün diller ve "Windows'un dili" seçeneği vardır. Seçim hatırlanır
-(`%APPDATA%\PC Aquarium\settings.txt`). Yalnızca tek çalıştırma için `--lang de` gibi bir seçenek
+Dil çalışırken de değiştirilebilir: `G` tuşu sıradaki dile geçer; simge
+menüsündeki **Dil** alt menüsünde bütün diller ve sistemin dili seçeneği vardır. Seçim hatırlanır
+(Windows'ta `%APPDATA%\PC Aquarium\settings.txt`, macOS'ta `~/Library/Application Support/PC Aquarium/settings.txt`). Yalnızca tek çalıştırma için `--lang de` gibi bir seçenek
 kullanılabilir (`en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`).
 
 Hata iletileri ve komut satırı çıktıları Türkçede Türkçe, öteki dillerde İngilizcedir.
@@ -114,19 +115,21 @@ Google) tablo, sunucunun gerçek yerini değil adresin kayıtlı olduğu ülkeyi
 
 ## Derleme
 
-Rust (MSVC araç zinciri) gerekir:
+Rust gerekir (Windows'ta MSVC araç zinciri, macOS'ta Xcode Command Line Tools):
 
 ```
 cargo build --release
 cargo test
 ```
 
-Olağan derlemede exe'nin içinde ev ve proje klasörlerinin yolları kalır (kütüphanelerin hata
-iletilerinin parçasıdır). Yayımlanacak dosyayı bunlar olmadan derlemek için:
+macOS'ta imzalı `PC Aquarium.app` paketi oluşturmak için:
 
 ```
-powershell -File tools\release.ps1
+./tools/bundle_macos.sh
 ```
+
+Olağan derlemede çalıştırılabilir dosyanın içinde ev ve proje klasörlerinin yolları kalır (kütüphanelerin hata
+iletilerinin parçasıdır). Yayımlanacak dosyayı bunlar olmadan derlemek için Windows'ta `powershell -File tools\release.ps1`, macOS'ta `./tools/bundle_macos.sh` kullanın.
 
 Ülke tablosunu yenilemek için DB-IP'nin "IP to Country Lite" CSV dosyasını indirip:
 
@@ -142,6 +145,8 @@ ekran kartı belleği. Masaüstü başka bir pencereyle kaplıyken çizim saniye
 iki ekrana yayılmışsa ikisi de kaplıyken).
 İki ekrana yayılmış (3840×1084) duvar kâğıdı da saniyede 30 kareyi tutar; sahne 0,82 ölçekle çizilir.
 
+Apple M2 (Metal, 1920×1080) üzerinde duvar kâğıdı görünürken (`CVDisplayLink`, 144 Hz / 5) saniyede ~29 kare hızında tek çekirdeğin yaklaşık %17'si (toplam işlemcinin ~%2,2'si) ve ~155 MB RSS / ~355 MB fiziksel ayak izi harcanır; masaüstü pencerelerle kaplıyken saniyede 2 karede tek çekirdeğin yaklaşık %2,4'ü (toplam işlemcinin ~%0,3'ü) kullanılır.
+
 - Bu belleğin çoğu balık dokuları ve çizilen kareler; tümleşik ekran kartında bunlar normal RAM'den
   ayrılır. Görev Yöneticisi'nin Bellek sütunu bunu açılışta gösterir, Windows programın çalışma
   kümesini kırpınca 15 MB civarına iner; Ayrıntılar sekmesindeki paylaşılan GPU belleği sütunu ise
@@ -150,8 +155,8 @@ iki ekrana yayılmışsa ikisi de kaplıyken).
   boyunca gösterilir (yalnızca zamanlayıcıyla sınırlansaydı bazı kareler bir, bazıları üç yenileme
   görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
   sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare).
-- Yalnızca Windows 10/11. Duvar kâğıdı modu Windows 11 (derleme 26300) üzerinde denendi; masaüstü
-  katmanlarının dizilişi Windows sürümüne göre değişir, eski düzen de desteklenir ama denenmedi.
+- Windows 10/11 ve macOS (Apple Silicon / Metal) desteklenir. Duvar kâğıdı modu Windows 11 (derleme 26300) ve macOS üzerinde denendi;
+  Windows 10'un eski masaüstü katmanı düzeni de kodda desteklenir ama denenmedi.
 - Balıklar ve sahne kodla üretilir (hazır model ya da doku yok); yakın çekimde fotoğraf gerçekliğinde değildir.
 
 ## Lisans
