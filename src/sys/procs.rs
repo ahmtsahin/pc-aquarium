@@ -18,6 +18,10 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 pub const MAX_SOLO: usize = 48;
 pub const MAX_SCHOOL: usize = 90;
 
+/// Tanınmayan bir programın tek başına yüzmesi için gereken en az bellek (MB). Bunun altındaki
+/// yardımcılar kitaplıklarını yükleyip beklemektedir; sürüye katılırlar.
+const SOLO_MIN_MB: f32 = 1.0;
+
 /// Program adından (küçük harf, uzantısız) tür ailesini çıkarır.
 pub fn categorize(n: &str) -> Category {
     const BROWSER: &[&str] = &["chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "arc", "iexplore", "chromium", "zen", "librewolf", "browser", "msedgewebview2", "waterfox", "thorium", "tor"];
@@ -198,6 +202,87 @@ pub struct Sampler {
     baseline: HashSet<String>,
     /// Sonradan açılanlar: küçük de olsalar kendi balıklarını alırlar.
     promoted: HashSet<String>,
+    /// Windows'un süreç listesinin okunduğu arabellek; ölçümler arasında saklanır.
+    list_buf: Vec<u64>,
+}
+
+/// Her sürecin özel çalışma kümesi: (süreç numarası → bayt).
+///
+/// Özel çalışma kümesi, bir sürecin bellekte duran ve yalnızca kendisine ait olan sayfalarıdır;
+/// Görev Yöneticisi'nin "Bellek" sütunu bunu gösterir. Çalışma kümesinin tamamı toplansaydı
+/// süreçlerin ortak kullandığı sayfalar (kitaplıklar) her süreçte yeniden sayılır, çok süreçli bir
+/// program olduğundan iki üç kat büyük görünürdü.
+///
+/// Sayı, Görev Yöneticisi'nin de kaynağı olan süreç listesinden okunur: tek çağrı bütün süreçleri
+/// verir ve süreçleri tek tek açmak gerekmez, yani korumalı sistem süreçleri de eksik kalmaz.
+#[cfg(windows)]
+fn private_working_sets(buf: &mut Vec<u64>) -> HashMap<u32, u64> {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQuerySystemInformation(class: u32, info: *mut std::ffi::c_void, size: u32, used: *mut u32) -> i32;
+    }
+    /// `SystemProcessInformation`
+    const PROCESS_LIST: u32 = 5;
+    /// `STATUS_INFO_LENGTH_MISMATCH`
+    const TOO_SMALL: i32 = 0xC000_0004_u32 as i32;
+
+    /// Listedeki bir kaydın başı (`SYSTEM_PROCESS_INFORMATION`). Yalnızca okunan alanların adı
+    /// var, aradakiler yer tutar; düzen 32 ve 64 bitte Windows'unkiyle aynıdır.
+    #[repr(C)]
+    struct Record {
+        /// Sonraki kayda kadar bayt sayısı; son kayıtta 0.
+        next: u32,
+        _threads: u32,
+        /// `WorkingSetPrivateSize`
+        private_ws: i64,
+        /// Sayfa hatası ve iş parçacığı sayaçları, döngü süresi, üç zaman damgası.
+        _counters: [u64; 5],
+        /// Program adı: uzunlukları ve göstericisi.
+        _name: [usize; 2],
+        _priority: usize,
+        /// `UniqueProcessId`
+        pid: usize,
+    }
+
+    let mut out = HashMap::new();
+    if buf.is_empty() {
+        // 1 MB: birkaç yüz süreçli bir bilgisayara yeter.
+        buf.resize(1 << 17, 0);
+    }
+    let mut used: u32 = 0;
+    let mut status = TOO_SMALL;
+    for _ in 0..6 {
+        status = unsafe { NtQuerySystemInformation(PROCESS_LIST, buf.as_mut_ptr() as *mut std::ffi::c_void, (buf.len() * 8) as u32, &mut used) };
+        if status != TOO_SMALL {
+            break;
+        }
+        // Yetmedi: istenen boyuta, liste bu arada büyürse diye pay eklenir.
+        let want = used as usize / 8 + (1 << 14);
+        let len = if want > buf.len() { want } else { buf.len() * 2 };
+        buf.resize(len, 0);
+    }
+    if status < 0 {
+        return out;
+    }
+    let end = (used as usize).min(buf.len() * 8);
+    let base = buf.as_ptr() as *const u8;
+    let mut at = 0usize;
+    while at + std::mem::size_of::<Record>() <= end {
+        // Kayıt arabelleğin içindedir (üstteki sınama); hizasına güvenilmeden kopyalanır.
+        let rec = unsafe { std::ptr::read_unaligned(base.add(at) as *const Record) };
+        out.insert(rec.pid as u32, rec.private_ws.max(0) as u64);
+        if rec.next == 0 {
+            break;
+        }
+        at += rec.next as usize;
+    }
+    out
+}
+
+/// Windows dışında bu ölçü okunmaz: çalışma kümesinin tamamı kullanılır.
+#[cfg(not(windows))]
+fn private_working_sets(_buf: &mut Vec<u64>) -> HashMap<u32, u64> {
+    HashMap::new()
 }
 
 impl Sampler {
@@ -205,7 +290,7 @@ impl Sampler {
         let mut sys = System::new();
         sys.refresh_cpu_usage();
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
-        Sampler { sys, geo: Geo::load(), cores, prev_conns: HashSet::new(), first: true, baseline: HashSet::new(), promoted: HashSet::new() }
+        Sampler { sys, geo: Geo::load(), cores, prev_conns: HashSet::new(), first: true, baseline: HashSet::new(), promoted: HashSet::new(), list_buf: Vec::new() }
     }
 
     /// (süreç, ülke kodu, bağlantı kimliği)
@@ -228,6 +313,9 @@ impl Sampler {
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
+        // Bellek ölçüsü özel çalışma kümesidir. Bu listede olmayan süreç için (iki okuma arasında
+        // açılmışsa) çalışma kümesinin tamamı alınır.
+        let private = private_working_sets(&mut self.list_buf);
 
         // Bağlantılar: süreç başına ülke sayımı ve yeni açılanlar.
         let conns = self.connections();
@@ -274,7 +362,7 @@ impl Sampler {
             }
             proc_count += 1;
             let key = stem(&name);
-            let mem = p.memory();
+            let mem = private.get(&pid).copied().unwrap_or_else(|| p.memory());
             let cpu = p.cpu_usage() / self.cores;
             if key == "svchost" {
                 let (conns, countries, fresh) = net_of(&[pid]);
@@ -335,7 +423,7 @@ impl Sampler {
         solo.sort_by(|a, b| b.mem_mb.total_cmp(&a.mem_mb).then_with(|| a.key.cmp(&b.key)));
         let mut keep: Vec<ProcEntry> = Vec::with_capacity(MAX_SOLO);
         for mut e in solo {
-            let big = keep.len() < MAX_SOLO && (e.mem_mb >= 6.0 || e.conns > 0 || e.category != Category::Other);
+            let big = keep.len() < MAX_SOLO && (e.mem_mb >= SOLO_MIN_MB || e.conns > 0 || e.category != Category::Other);
             if big || self.promoted.contains(&e.key) {
                 keep.push(e);
             } else {
@@ -418,5 +506,52 @@ mod tests {
         let n = keys.len();
         keys.dedup();
         assert_eq!(n, keys.len());
+    }
+
+    /// Süreç listesinden okunan özel çalışma kümesi, Windows'un belgelenmiş sayacının bu süreç için
+    /// verdiği sayıyla aynı olmalı.
+    #[cfg(windows)]
+    #[test]
+    fn private_memory_matches_the_documented_counter() {
+        /// `PROCESS_MEMORY_COUNTERS_EX2`
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            _page_faults: u32,
+            /// Çalışma kümesinin en yüksek değerinden özel belleğe dokuz sayaç.
+            _sizes: [usize; 9],
+            private_working_set: usize,
+            _shared_commit: u64,
+        }
+        // Aynı işlev `sys` içinde sayaçların kısa biçimiyle tanımlıdır; burada uzun biçimi gerektiği
+        // için öteki kitaplıktaki adıyla çağrılır.
+        #[link(name = "psapi")]
+        extern "system" {
+            fn GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut Counters, size: u32) -> i32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        }
+        // Eski Windows sürümleri bu sayacı vermez: `None`.
+        let documented = || {
+            let mut c: Counters = unsafe { std::mem::zeroed() };
+            c.cb = std::mem::size_of::<Counters>() as u32;
+            (unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } != 0).then_some(c.private_working_set as f64)
+        };
+        // İlk çağrı arabelleği ayırır; karşılaştırılan ikincisidir, yoksa sayıyı arabelleğin kendisi oynatır.
+        let mut buf = Vec::new();
+        private_working_sets(&mut buf);
+        let before = documented();
+        let sets = private_working_sets(&mut buf);
+        let after = documented();
+        assert!(sets.len() > 3, "süreç listesi okunamadı");
+        let ours = *sets.get(&std::process::id()).expect("bu süreç listede yok") as f64;
+        assert!(ours > 0.0);
+        if let (Some(a), Some(b)) = (before, after) {
+            // Öteki sınamalar aynı anda bellek ayırır: sayı iki okumanın arasında bir yerdedir.
+            let slack = a.max(b) * 0.1 + 262144.0;
+            assert!(ours >= a.min(b) - slack && ours <= a.max(b) + slack, "listeden {ours} bayt okundu; sayaç önce {a}, sonra {b} dedi");
+        }
     }
 }

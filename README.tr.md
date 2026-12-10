@@ -24,6 +24,8 @@ ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çal
 | Ekran kartı ve çizim programları | Vatoz |
 
 Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır).
+Balığın belleği bu süreçlerin özel çalışma kümelerinin toplamıdır, yani Görev Yöneticisi'nin "Bellek"
+sütununda gösterdiği sayıdır.
 Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Küçük balıklar köpekbalığından kaçar.
 
 ## Kullanım
@@ -52,7 +54,8 @@ akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının 
 
 Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki balık simgesinin**
 menüsündedir. "Windows açılınca duvar kâğıdı olarak başlat" seçeneği de oradadır (programın o anki
-konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar.
+konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar; sağ tık
+Windows'un kendi menüsünü açtığı için bu modda balıkları **orta tık** ürkütür.
 
 ### Birden çok ekran
 

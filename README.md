@@ -37,7 +37,7 @@ installer, no runtime, no account, no telemetry.
 
 ## What am I looking at?
 
-- 🐋 **Size is memory.** A browser holding 3 GB is a humpback whale. A 20 MB helper is a sardine.
+- 🐋 **Size is memory.** A browser holding 3 GB is a humpback whale. A 3 MB helper is a sardine.
 - 💨 **Speed is CPU.** An idle program drifts. A busy one races around and pants bubbles from its gills.
 - 🫧 **Bubbles are network connections.** Each one carries the flag of the country the connection
   goes to. Local network traffic gets a `LAN` bubble.
@@ -65,8 +65,9 @@ installer, no runtime, no account, no telemetry.
 | Graphics and GPU software (Blender, Photoshop, the desktop compositor…) | Manta ray |
 
 All processes of one program become a single fish: Chrome's dozens of processes are one whale.
-The biggest programs, and anything you have just opened, get a fish of their own; the small fry
-join the sardine school.
+Its memory is the sum of their private working sets, the number Task Manager shows in its Memory
+column. The biggest programs, and anything you have just opened, get a fish of their own; the
+small fry join the sardine school.
 
 </details>
 
@@ -135,9 +136,9 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 
 ### Lives on your desktop
 
-- **Live wallpaper** behind your desktop icons. Clicking the desktop feeds the fish and hovering
-  still works. When your windows cover every screen it drops to 2 frames per second, so it
-  costs next to nothing while you work.
+- **Live wallpaper** behind your desktop icons. Clicking the desktop feeds the fish, a middle
+  click startles them and hovering still works. When your windows cover every screen it drops
+  to 2 frames per second, so it costs next to nothing while you work.
 - **Window, fullscreen or screensaver.** Copy the file as `pc-aquarium.scr`, right click it and
   choose Install.
 - **A tray icon** holds every setting, including "Start as wallpaper when Windows starts".
@@ -205,7 +206,8 @@ Download the zip from the [latest release](../../releases/latest), unzip it and 
 | <kbd>G</kbd> | Next language |
 | <kbd>Esc</kbd> | Quit |
 
-**Mouse:** left click feeds, right click startles, hovering shows details.
+**Mouse:** left click feeds, right click startles, hovering shows details. As a wallpaper the
+right click opens Windows' own desktop menu, so there the middle click startles.
 
 In wallpaper mode the window gets no keyboard, so everything is in the menu of **the fish icon
 in the notification area**: wallpaper mode, fullscreen, screen, panel, labels, time of day, demo
@@ -257,12 +259,12 @@ starts. The only data it carries is the IP-to-country table.
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan or DirectX 12: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
-| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) for processes, the Windows TCP table for connections, an embedded binary-search table for countries |
+| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) for processes, the Windows process list for memory as Task Manager counts it, the Windows TCP table for connections, an embedded binary-search table for countries |
 | **Windows integration** | [`windows-sys`](https://crates.io/crates/windows-sys): the desktop wallpaper layer, tray icon, multi-monitor layout, DWM-locked frame pacing |
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 52 unit tests, from fish behaviour to the tray menu |
+| **Tests** | 54 unit tests, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 

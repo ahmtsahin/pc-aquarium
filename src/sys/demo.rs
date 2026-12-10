@@ -30,80 +30,81 @@ pub struct Demo {
     seq: u64,
 }
 
-/// (ad, bellek MB, işlemci %, süreç sayısı, bağlantılar)
+/// (ad, bellek MB, işlemci %, süreç sayısı, bağlantılar). Bellek, gerçek veride olduğu gibi Görev
+/// Yöneticisi'nin göstereceği sayıdır: programın özel çalışma kümesi.
 const SOLO: &[(&str, f32, f32, u32, &[(&str, u32)])] = &[
-    ("chrome.exe", 2840.0, 4.5, 31, &[("US", 9), ("DE", 4), ("NL", 3), ("IE", 2), ("SG", 1), ("TR", 2)]),
-    ("msedge.exe", 920.0, 1.2, 14, &[("US", 4), ("IE", 2), ("NL", 1)]),
-    ("firefox.exe", 1350.0, 2.0, 9, &[("US", 3), ("DE", 2), ("FR", 1)]),
-    ("MsMpEng.exe", 310.0, 1.6, 1, &[("US", 1), ("IE", 1)]),
-    ("Code.exe", 1480.0, 3.0, 17, &[("US", 3), ("NL", 1)]),
-    ("rust-analyzer.exe", 890.0, 5.0, 1, &[]),
-    ("node.exe", 420.0, 1.4, 5, &[("US", 1), ("LN", 2)]),
-    ("python.exe", 260.0, 0.8, 2, &[("LN", 1)]),
-    ("WindowsTerminal.exe", 110.0, 0.3, 1, &[]),
-    ("Discord.exe", 610.0, 1.1, 6, &[("US", 3), ("NL", 2), ("GB", 1)]),
-    ("Telegram.exe", 280.0, 0.3, 1, &[("NL", 2), ("SG", 1)]),
-    ("Slack.exe", 540.0, 0.6, 5, &[("US", 3), ("JP", 1)]),
-    ("WhatsApp.exe", 330.0, 0.2, 2, &[("US", 1), ("IE", 1)]),
-    ("Spotify.exe", 390.0, 0.9, 5, &[("SE", 3), ("US", 1), ("DE", 1)]),
-    ("steamwebhelper.exe", 480.0, 0.8, 7, &[("US", 2), ("SE", 1), ("AT", 1)]),
-    ("obs64.exe", 520.0, 7.5, 1, &[("US", 1)]),
-    ("EXCEL.EXE", 310.0, 0.3, 1, &[("US", 1), ("IE", 1)]),
-    ("WINWORD.EXE", 280.0, 0.2, 1, &[("US", 1)]),
-    ("OUTLOOK.EXE", 450.0, 0.4, 1, &[("IE", 2), ("US", 1), ("NL", 1)]),
-    ("OneDrive.exe", 150.0, 0.2, 1, &[("US", 2), ("IE", 1)]),
-    ("explorer.exe", 240.0, 0.6, 1, &[]),
-    ("System", 14.0, 0.9, 1, &[("LN", 1)]),
-    ("Registry", 95.0, 0.0, 1, &[]),
-    ("Memory Compression", 410.0, 0.1, 1, &[]),
-    ("lsass.exe", 26.0, 0.1, 1, &[]),
-    ("dwm.exe", 180.0, 1.8, 1, &[]),
-    ("blender.exe", 1650.0, 11.0, 1, &[("NL", 1)]),
-    ("Photoshop.exe", 2100.0, 1.0, 1, &[("US", 2), ("IE", 1)]),
-    ("nvcontainer.exe", 60.0, 0.1, 3, &[("US", 1)]),
-    ("SearchHost.exe", 210.0, 0.1, 1, &[("US", 1)]),
-    ("qbittorrent.exe", 190.0, 1.5, 1, &[("TR", 3), ("DE", 2), ("FR", 2), ("RU", 2), ("BR", 1), ("JP", 1), ("CA", 1), ("IN", 1), ("KR", 1), ("AU", 1), ("PL", 1), ("ES", 1), ("IT", 1), ("UA", 1)]),
-    ("zoom.exe", 360.0, 2.4, 2, &[("US", 2), ("DE", 1)]),
-    ("thunderbird.exe", 340.0, 0.3, 1, &[("DE", 2), ("US", 1)]),
-    ("java.exe", 780.0, 1.8, 1, &[("LN", 1)]),
-    ("postgres.exe", 120.0, 0.3, 6, &[("LN", 2)]),
-    ("Docker Desktop.exe", 460.0, 0.7, 4, &[("US", 1)]),
-    ("vmmem", 1900.0, 2.2, 1, &[]),
-    ("pc-aquarium.exe", 170.0, 2.5, 1, &[]),
+    ("chrome.exe", 1420.0, 4.5, 31, &[("US", 9), ("DE", 4), ("NL", 3), ("IE", 2), ("SG", 1), ("TR", 2)]),
+    ("msedge.exe", 460.0, 1.2, 14, &[("US", 4), ("IE", 2), ("NL", 1)]),
+    ("firefox.exe", 675.0, 2.0, 9, &[("US", 3), ("DE", 2), ("FR", 1)]),
+    ("MsMpEng.exe", 155.0, 1.6, 1, &[("US", 1), ("IE", 1)]),
+    ("Code.exe", 740.0, 3.0, 17, &[("US", 3), ("NL", 1)]),
+    ("rust-analyzer.exe", 445.0, 5.0, 1, &[]),
+    ("node.exe", 210.0, 1.4, 5, &[("US", 1), ("LN", 2)]),
+    ("python.exe", 130.0, 0.8, 2, &[("LN", 1)]),
+    ("WindowsTerminal.exe", 55.0, 0.3, 1, &[]),
+    ("Discord.exe", 305.0, 1.1, 6, &[("US", 3), ("NL", 2), ("GB", 1)]),
+    ("Telegram.exe", 140.0, 0.3, 1, &[("NL", 2), ("SG", 1)]),
+    ("Slack.exe", 270.0, 0.6, 5, &[("US", 3), ("JP", 1)]),
+    ("WhatsApp.exe", 165.0, 0.2, 2, &[("US", 1), ("IE", 1)]),
+    ("Spotify.exe", 195.0, 0.9, 5, &[("SE", 3), ("US", 1), ("DE", 1)]),
+    ("steamwebhelper.exe", 240.0, 0.8, 7, &[("US", 2), ("SE", 1), ("AT", 1)]),
+    ("obs64.exe", 260.0, 7.5, 1, &[("US", 1)]),
+    ("EXCEL.EXE", 155.0, 0.3, 1, &[("US", 1), ("IE", 1)]),
+    ("WINWORD.EXE", 140.0, 0.2, 1, &[("US", 1)]),
+    ("OUTLOOK.EXE", 225.0, 0.4, 1, &[("IE", 2), ("US", 1), ("NL", 1)]),
+    ("OneDrive.exe", 75.0, 0.2, 1, &[("US", 2), ("IE", 1)]),
+    ("explorer.exe", 120.0, 0.6, 1, &[]),
+    ("System", 7.0, 0.9, 1, &[("LN", 1)]),
+    ("Registry", 47.5, 0.0, 1, &[]),
+    ("Memory Compression", 205.0, 0.1, 1, &[]),
+    ("lsass.exe", 13.0, 0.1, 1, &[]),
+    ("dwm.exe", 90.0, 1.8, 1, &[]),
+    ("blender.exe", 825.0, 11.0, 1, &[("NL", 1)]),
+    ("Photoshop.exe", 1050.0, 1.0, 1, &[("US", 2), ("IE", 1)]),
+    ("nvcontainer.exe", 30.0, 0.1, 3, &[("US", 1)]),
+    ("SearchHost.exe", 105.0, 0.1, 1, &[("US", 1)]),
+    ("qbittorrent.exe", 95.0, 1.5, 1, &[("TR", 3), ("DE", 2), ("FR", 2), ("RU", 2), ("BR", 1), ("JP", 1), ("CA", 1), ("IN", 1), ("KR", 1), ("AU", 1), ("PL", 1), ("ES", 1), ("IT", 1), ("UA", 1)]),
+    ("zoom.exe", 180.0, 2.4, 2, &[("US", 2), ("DE", 1)]),
+    ("thunderbird.exe", 170.0, 0.3, 1, &[("DE", 2), ("US", 1)]),
+    ("java.exe", 390.0, 1.8, 1, &[("LN", 1)]),
+    ("postgres.exe", 60.0, 0.3, 6, &[("LN", 2)]),
+    ("Docker Desktop.exe", 230.0, 0.7, 4, &[("US", 1)]),
+    ("vmmem", 950.0, 2.2, 1, &[]),
+    ("pc-aquarium.exe", 85.0, 2.5, 1, &[]),
 ];
 
 /// Açılıp kapanan programlar.
 const TRANSIENT: &[(&str, f32, f32, u32, &[(&str, u32)])] = &[
-    ("notepad.exe", 28.0, 0.1, 1, &[]),
-    ("vlc.exe", 130.0, 2.2, 1, &[]),
-    ("cargo.exe", 140.0, 28.0, 1, &[("US", 2)]),
-    ("CalculatorApp.exe", 46.0, 0.1, 1, &[]),
-    ("SnippingTool.exe", 85.0, 0.4, 1, &[]),
-    ("mspaint.exe", 62.0, 0.2, 1, &[]),
-    ("Taskmgr.exe", 70.0, 1.2, 1, &[]),
-    ("git.exe", 22.0, 4.0, 1, &[("US", 1)]),
+    ("notepad.exe", 14.0, 0.1, 1, &[]),
+    ("vlc.exe", 65.0, 2.2, 1, &[]),
+    ("cargo.exe", 70.0, 28.0, 1, &[("US", 2)]),
+    ("CalculatorApp.exe", 23.0, 0.1, 1, &[]),
+    ("SnippingTool.exe", 42.5, 0.4, 1, &[]),
+    ("mspaint.exe", 31.0, 0.2, 1, &[]),
+    ("Taskmgr.exe", 35.0, 1.2, 1, &[]),
+    ("git.exe", 11.0, 4.0, 1, &[("US", 1)]),
 ];
 
 /// Küçük yardımcı süreçler: sürüye katılırlar.
 const HELPERS: &[(&str, f32)] = &[
-    ("RuntimeBroker.exe", 34.0),
-    ("ctfmon.exe", 22.0),
-    ("sihost.exe", 35.0),
-    ("taskhostw.exe", 18.0),
-    ("StartMenuExperienceHost.exe", 80.0),
-    ("TextInputHost.exe", 60.0),
-    ("dllhost.exe", 14.0),
-    ("ShellExperienceHost.exe", 70.0),
-    ("audiodg.exe", 22.0),
-    ("fontdrvhost.exe", 7.0),
-    ("spoolsv.exe", 12.0),
-    ("csrss.exe", 9.0),
-    ("services.exe", 11.0),
-    ("winlogon.exe", 8.0),
-    ("conhost.exe", 9.0),
-    ("WmiPrvSE.exe", 24.0),
-    ("SecurityHealthSystray.exe", 12.0),
-    ("smartscreen.exe", 28.0),
+    ("RuntimeBroker.exe", 17.0),
+    ("ctfmon.exe", 11.0),
+    ("sihost.exe", 17.5),
+    ("taskhostw.exe", 9.0),
+    ("StartMenuExperienceHost.exe", 40.0),
+    ("TextInputHost.exe", 30.0),
+    ("dllhost.exe", 7.0),
+    ("ShellExperienceHost.exe", 35.0),
+    ("audiodg.exe", 11.0),
+    ("fontdrvhost.exe", 3.5),
+    ("spoolsv.exe", 6.0),
+    ("csrss.exe", 4.5),
+    ("services.exe", 5.5),
+    ("winlogon.exe", 4.0),
+    ("conhost.exe", 4.5),
+    ("WmiPrvSE.exe", 12.0),
+    ("SecurityHealthSystray.exe", 6.0),
+    ("smartscreen.exe", 14.0),
 ];
 
 const SERVICES: &[(&str, &[(&str, u32)])] = &[
@@ -176,7 +177,7 @@ impl Demo {
             add(&mut items, name, "", mem, 0.05, 1, Vec::new(), true, false, true);
         }
         for (i, &(svc, list)) in SERVICES.iter().enumerate() {
-            let mem = 6.0 + 40.0 * crate::util::hash2(i as i32, 3, 77).powi(2);
+            let mem = 3.0 + 20.0 * crate::util::hash2(i as i32, 3, 77).powi(2);
             add(&mut items, "svchost.exe", svc, mem, 0.05, 1, codes(list), true, false, true);
         }
         Demo { rng, items, time: 0.0, seq: 0 }
@@ -222,7 +223,9 @@ impl Demo {
             let svchost = key_stem == "svchost";
             let detail = if svchost { it.service.to_string() } else { friendly(&key_stem).map(|n| n.get(lang)).unwrap_or("").to_string() };
             cpu_total += it.cpu;
-            mem_total += it.mem;
+            // Sistemin kullandığı bellek, programların özel belleğinin toplamından fazladır: ortak
+            // sayfalar ve önbellek de yer tutar. Örnek veride özel belleğin iki katı sayılır.
+            mem_total += it.mem * 2.0;
             procs += it.procs;
             conns_total += conns;
             entries.push(ProcEntry {

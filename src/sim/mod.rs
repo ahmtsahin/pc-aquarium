@@ -132,8 +132,12 @@ pub fn species_for(cat: Category, key: &str, mem_mb: f32) -> SpeciesId {
     }
 }
 
+/// Bu kadar bellek kullanan program, türünün temel boyundadır. Bellek, Görev Yöneticisi'nin
+/// gösterdiği sayıdır (özel çalışma kümesi); ortak sayfalar sayılmadığı için değerler küçüktür.
+pub const BASE_MB: f32 = 50.0;
+
 fn target_len(sp: &Species, mem_mb: f32) -> f32 {
-    let k = (mem_mb.max(0.5) / 100.0).powf(0.3).clamp(sp.beh.min_scale, sp.beh.max_scale);
+    let k = (mem_mb.max(0.25) / BASE_MB).powf(0.3).clamp(sp.beh.min_scale, sp.beh.max_scale);
     sp.beh.base_len * k
 }
 
@@ -916,12 +920,12 @@ mod tests {
         let sp = species(SpeciesId::Bream);
         let sizes: Vec<f32> = [20.0, 100.0, 400.0, 1500.0].iter().map(|m| target_len(&sp, *m)).collect();
         assert!(sizes.windows(2).all(|w| w[1] > w[0]), "bellek arttıkça boy büyümeli: {sizes:?}");
-        assert!((target_len(&sp, 100.0) - sp.beh.base_len).abs() < 1e-4, "100 MB = türün temel boyu");
+        assert!((target_len(&sp, BASE_MB) - sp.beh.base_len).abs() < 1e-4, "50 MB = türün temel boyu");
         assert!(activity_for(0.0) < 0.01 && activity_for(5.0) > 0.3 && activity_for(50.0) > 0.95);
 
         // Aynı türden iki balık: işlemciyi kullanan belirgin biçimde hızlı yüzer.
         let mut world = World::new(3, 16.0 / 9.0, Vec::new(), Vec3::new(4.4, -4.0, -3.4));
-        world.apply_snapshot(snapshot(vec![entry("tembel", Category::Office, 200.0, 0.0), entry("caliskan", Category::Office, 200.0, 40.0)]));
+        world.apply_snapshot(snapshot(vec![entry("tembel", Category::Office, 100.0, 0.0), entry("caliskan", Category::Office, 100.0, 40.0)]));
         let (mut slow, mut fast) = (0.0, 0.0);
         for _ in 0..900 {
             world.update(1.0 / 30.0, &mut |_| 0);
@@ -1036,14 +1040,14 @@ mod tests {
     #[test]
     fn opened_programs_swim_in_and_closed_ones_swim_away() {
         let mut world = World::new(5, 16.0 / 9.0, Vec::new(), Vec3::new(4.4, -4.0, -3.4));
-        world.apply_snapshot(snapshot(vec![entry("eski", Category::Office, 150.0, 1.0)]));
+        world.apply_snapshot(snapshot(vec![entry("eski", Category::Office, 75.0, 1.0)]));
         run(&mut world, 2.0);
         // İlk görüntüdeki programlar doğrudan akvaryumdadır.
         assert_eq!(world.fish.len(), 1);
         assert_eq!(world.fish[0].state, State::Roaming);
 
         // Yeni açılan program kenardan girer.
-        world.apply_snapshot(snapshot(vec![entry("eski", Category::Office, 150.0, 1.0), entry("yeni", Category::Media, 80.0, 5.0)]));
+        world.apply_snapshot(snapshot(vec![entry("eski", Category::Office, 75.0, 1.0), entry("yeni", Category::Media, 40.0, 5.0)]));
         let newcomer = world.fish.iter().find(|f| f.info.key == "yeni").expect("yeni balık yok");
         assert_eq!(newcomer.state, State::Entering);
         let (hw, _) = world.view.half_extent(newcomer.pos.z);
@@ -1052,7 +1056,7 @@ mod tests {
         assert_eq!(world.fish.iter().find(|f| f.info.key == "yeni").unwrap().state, State::Roaming);
 
         // Kapanan program yüzüp gider ve sonunda akvaryumdan çıkar.
-        world.apply_snapshot(snapshot(vec![entry("yeni", Category::Media, 80.0, 5.0)]));
+        world.apply_snapshot(snapshot(vec![entry("yeni", Category::Media, 40.0, 5.0)]));
         assert_eq!(world.fish.iter().find(|f| f.info.key == "eski").unwrap().state, State::Leaving);
         run(&mut world, 40.0);
         assert!(world.fish.iter().all(|f| f.info.key != "eski"), "kapanan programın balığı hâlâ burada");
@@ -1062,7 +1066,7 @@ mod tests {
     #[test]
     fn connections_become_flag_bubbles() {
         let mut world = World::new(9, 16.0 / 9.0, Vec::new(), Vec3::new(4.4, -4.0, -3.4));
-        let mut e = entry("tarayici", Category::Browser, 900.0, 2.0);
+        let mut e = entry("tarayici", Category::Browser, 450.0, 2.0);
         e.conns = 3;
         e.countries = vec![(crate::sys::cc("TR"), 2), (crate::sys::cc("DE"), 1)];
         world.apply_snapshot(snapshot(vec![e.clone()]));

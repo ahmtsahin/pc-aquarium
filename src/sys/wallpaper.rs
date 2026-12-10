@@ -244,6 +244,12 @@ pub fn left_button_down() -> bool {
     (unsafe { GetAsyncKeyState(1) } as u16 & 0x8000) != 0
 }
 
+/// Orta tuş (tekerlek tıklaması). Boş masaüstünde Windows bu tuşla bir şey yapmaz.
+pub fn middle_button_down() -> bool {
+    // VK_MBUTTON = 4
+    (unsafe { GetAsyncKeyState(4) } as u16 & 0x8000) != 0
+}
+
 /// Bir pencere (sol, üst, sağ, alt) bir ekranı (x, y, genişlik, yükseklik) neredeyse tümüyle kaplıyor mu?
 fn covers(win: (i32, i32, i32, i32), screen: (i32, i32, i32, i32)) -> bool {
     let w = (win.2.min(screen.0 + screen.2) - win.0.max(screen.0)).max(0) as f32;

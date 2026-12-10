@@ -81,7 +81,8 @@ Kullanım: pc-aquarium [seçenekler]
   /s                 Ekran koruyucu olarak çalış (dosyayı .scr diye kopyalayınca)
 
 Tuşlar: L etiketler, H panel, T gün/gece, D demo, W duvar kâğıdı, F11 tam ekran,
-        M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür.";
+        M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür
+        (duvar kâğıdında sağ tık Windows'un menüsünü açar; orada orta tık ürkütür).";
 
 const USAGE_EN: &str = "PC Aquarium — your computer's fish tank
 
@@ -102,7 +103,8 @@ Usage: pc-aquarium [options]
   /s                 Run as a screensaver (when the file is copied as .scr)
 
 Keys: L labels, H panel, T time of day, D demo, W wallpaper, F11 fullscreen,
-      M screen, S save image, G language, Esc quit. Left click feeds, right click startles.";
+      M screen, S save image, G language, Esc quit. Left click feeds, right click startles
+      (as a wallpaper the right click opens Windows' own menu; there the middle click startles).";
 
 /// Yardım metni, geçerli dilde.
 fn usage() -> &'static str {
@@ -706,6 +708,35 @@ struct Win {
     parts: Vec<(i32, i32, i32, i32)>,
 }
 
+/// Durumu yoklanan bir fare tuşunda "kısa, yerinde tık" algısı. Duvar kâğıdı modunda pencere fare
+/// olayı almadığı için tıklar böyle yakalanır.
+#[derive(Default)]
+struct Tap {
+    down: bool,
+    /// Tuşa basıldığı yer ve an; imleç o sırada masaüstünde değilse boş.
+    press: Option<(i32, i32, Instant)>,
+}
+
+impl Tap {
+    /// Tuşun şimdiki durumunu ve imlecin masaüstündeki yerini alır; bir tık tamamlandıysa yerini verir.
+    fn update(&mut self, down: bool, pos: Option<(i32, i32)>, now: Instant) -> Option<(i32, i32)> {
+        let mut hit = None;
+        if down && !self.down {
+            self.press = pos.map(|p| (p.0, p.1, now));
+        }
+        if !down && self.down {
+            if let (Some((px, py, t0)), Some((x, y))) = (self.press.take(), pos) {
+                // Kısa, yerinde bir tık: sürükleme ya da simge taşıma değil.
+                if now.duration_since(t0) < Duration::from_millis(350) && (x - px).abs() < 6 && (y - py).abs() < 6 {
+                    hit = Some((x, y));
+                }
+            }
+        }
+        self.down = down;
+        hit
+    }
+}
+
 struct App {
     cli: Cli,
     /// Duvar kâğıdının ve tam ekranın gösterileceği ekran: biri ya da hepsi.
@@ -728,8 +759,8 @@ struct App {
     fps: f32,
     slow: u32,
     hidden: bool,
-    lbutton: bool,
-    press: Option<(i32, i32, Instant)>,
+    left_tap: Tap,
+    middle_tap: Tap,
     saver_origin: Option<(f64, f64)>,
     check_t: Instant,
     covered: bool,
@@ -803,8 +834,8 @@ impl App {
             fps: 0.0,
             slow: 0,
             hidden: false,
-            lbutton: false,
-            press: None,
+            left_tap: Tap::default(),
+            middle_tap: Tap::default(),
             saver_origin: None,
             check_t: now,
             covered: false,
@@ -1165,19 +1196,13 @@ impl App {
         let Some(core) = &mut self.core else { return };
         let pos = wallpaper::cursor_on_desktop(hwnd as _).filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < rect.2 && p.1 < rect.3);
         core.cursor = pos.map(|p| (p.0 as f32, p.1 as f32));
-        let down = wallpaper::left_button_down();
-        if down && !self.lbutton {
-            self.press = pos.map(|p| (p.0, p.1, now));
+        if let Some((x, y)) = self.left_tap.update(wallpaper::left_button_down(), pos, now) {
+            core.click(x as f32, y as f32, false);
         }
-        if !down && self.lbutton {
-            if let (Some((px, py, t0)), Some((x, y))) = (self.press.take(), pos) {
-                // Kısa, yerinde bir tık: sürükleme ya da simge taşıma değil.
-                if now.duration_since(t0) < Duration::from_millis(350) && (x - px).abs() < 6 && (y - py).abs() < 6 {
-                    core.click(x as f32, y as f32, false);
-                }
-            }
+        // Sağ tık masaüstünün kendi menüsünü açar; bu modda balıkları orta tık ürkütür.
+        if let Some((x, y)) = self.middle_tap.update(wallpaper::middle_button_down(), pos, now) {
+            core.click(x as f32, y as f32, true);
         }
-        self.lbutton = down;
     }
 
     /// Ekran kartı aygıtı kaybolunca (sürücü sıfırlanması ya da güncellemesi) her şeyi yeniden
@@ -1580,7 +1605,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some((x, y)) = core.cursor {
                         match button {
                             MouseButton::Left => core.click(x, y, false),
-                            MouseButton::Right => core.click(x, y, true),
+                            MouseButton::Right | MouseButton::Middle => core.click(x, y, true),
                             _ => {}
                         }
                     }
@@ -1831,5 +1856,30 @@ mod tests {
         assert!(tr.len() >= 12, "seçenekler bulunamadı: {tr:?}");
         assert_eq!(tr, en);
         assert_eq!(USAGE_TR.lines().count(), USAGE_EN.lines().count());
+    }
+
+    /// Duvar kâğıdı modunda yoklanan tuş: yalnızca kısa ve yerinde bir basış tık sayılır.
+    #[test]
+    fn a_short_still_press_is_a_tap_but_a_drag_or_a_hold_is_not() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut tap = Tap::default();
+        // Kısa, yerinde tık: bırakıldığı yer verilir.
+        assert_eq!(tap.update(true, Some((100, 100)), at(0)), None);
+        assert_eq!(tap.update(true, Some((101, 100)), at(40)), None);
+        assert_eq!(tap.update(false, Some((102, 101)), at(120)), Some((102, 101)));
+        // Tuş bırakılmış dururken yeni bir tık üretilmez.
+        assert_eq!(tap.update(false, Some((102, 101)), at(160)), None);
+        // Sürükleme (simge taşıma, seçim dikdörtgeni).
+        assert_eq!(tap.update(true, Some((100, 100)), at(1000)), None);
+        assert_eq!(tap.update(false, Some((140, 100)), at(1100)), None);
+        // Basılı tutma.
+        assert_eq!(tap.update(true, Some((100, 100)), at(2000)), None);
+        assert_eq!(tap.update(false, Some((100, 100)), at(2600)), None);
+        // Başka bir pencerenin üstünde başlayan ya da orada biten basış.
+        assert_eq!(tap.update(true, None, at(3000)), None);
+        assert_eq!(tap.update(false, Some((100, 100)), at(3100)), None);
+        assert_eq!(tap.update(true, Some((100, 100)), at(4000)), None);
+        assert_eq!(tap.update(false, None, at(4100)), None);
     }
 }

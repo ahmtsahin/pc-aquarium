@@ -40,6 +40,8 @@ pub struct ProcEntry {
     pub detail: String,
     pub category: Category,
     pub school: bool,
+    /// Bellek (MB): programın bütün süreçlerinin özel çalışma kümelerinin toplamı, yani Görev
+    /// Yöneticisi'nin "Bellek" sütunundaki sayı.
     pub mem_mb: f32,
     /// İşlemcinin toplam gücüne oranla yüzde (0..100).
     pub cpu: f32,
