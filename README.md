@@ -186,8 +186,8 @@ Numbers, country names and the names of system programs follow the language too.
 
 ## Download
 
-Download the zip from the [latest release](../../releases/latest), unzip it and double click
-`pc-aquarium.exe`. There is nothing to install.
+Download the Windows zip from the [latest release](../../releases/latest), unzip it and double click
+`pc-aquarium.exe`. There is nothing to install. For macOS, [build it from source](#build-from-source) for now.
 
 - **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12) or macOS 12+ (Metal).
 - **Unzip it first.** It also runs straight from inside the zip, but "start with Windows" would
@@ -333,16 +333,23 @@ cargo build --release
 cargo test
 ```
 
-On Windows, the exe appears in `target\release\pc-aquarium.exe`. On macOS, you can build a signed `.app` bundle (with generated `AppIcon.icns`) using:
+The exe appears in `target\release\pc-aquarium.exe`.
+
+A plain release build carries the paths of your home and project folders inside the exe (they are
+part of the libraries' error messages). To build the file you publish without them:
+
+```
+powershell -File tools\release.ps1
+```
+
+On macOS, build and ad-hoc sign `PC Aquarium.app` (with `AppIcon.icns` generated and local paths
+remapped out) using:
 
 ```
 ./tools/bundle_macos.sh
 ```
 
 which outputs `target/release/PC Aquarium.app`.
-
-A plain release build carries the paths of your home and project folders inside the binary (they are
-part of the libraries' error messages). Both `tools\release.ps1` (Windows) and `tools/bundle_macos.sh` (macOS) remap those paths out of the published build.
 
 Every picture and clip on this page is rendered by the program itself, with demo data. To make
 them again (needs Python with Pillow and NumPy, and ffmpeg):

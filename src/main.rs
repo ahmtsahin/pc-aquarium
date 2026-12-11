@@ -1180,7 +1180,8 @@ impl App {
     fn switch(&mut self, el: &ActiveEventLoop, mode: Mode) {
         // Pencere ile tam ekran arasında aynı pencere kullanılır.
         if let (Some(win), true) = (&self.win, self.mode != Mode::Wallpaper && mode != Mode::Wallpaper) {
-            win.window.set_fullscreen(if mode == Mode::Window { None } else { Some(Fullscreen::Borderless(self.monitor_for(el))) });
+            let monitor = if cfg!(target_os = "macos") { self.monitor_for(el) } else { None };
+            win.window.set_fullscreen(if mode == Mode::Window { None } else { Some(Fullscreen::Borderless(monitor)) });
             self.mode = mode;
             return;
         }

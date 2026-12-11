@@ -32,8 +32,8 @@ Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Kü
 
 ## Kullanım
 
-[Son sürümün](../../releases/latest) zip dosyasını indir, aç ve `pc-aquarium.exe` dosyasına çift tıkla;
-kurulum yok. (Zip'i açmadan da çalışır, ama o zaman "Windows açılınca başlat" seçeneği geçici bir
+[Son sürümün](../../releases/latest) zip dosyasını indir (Windows), aç ve `pc-aquarium.exe` dosyasına çift tıkla;
+kurulum yok. macOS için şimdilik [kaynak koddan derleyin](#derleme). (Zip'i açmadan da çalışır, ama o zaman "Windows açılınca başlat" seçeneği geçici bir
 klasörü hatırlar.) Balığın üstüne gelince programın bellek, işlemci ve bağlantı
 bilgisi görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürkütür.
 
@@ -122,14 +122,18 @@ cargo build --release
 cargo test
 ```
 
-macOS'ta imzalı `PC Aquarium.app` paketi oluşturmak için:
+Olağan derlemede exe'nin içinde ev ve proje klasörlerinin yolları kalır (kütüphanelerin hata
+iletilerinin parçasıdır). Yayımlanacak dosyayı bunlar olmadan derlemek için:
+
+```
+powershell -File tools\release.ps1
+```
+
+macOS'ta imzalı `PC Aquarium.app` paketini yerel yollar olmadan oluşturmak için:
 
 ```
 ./tools/bundle_macos.sh
 ```
-
-Olağan derlemede çalıştırılabilir dosyanın içinde ev ve proje klasörlerinin yolları kalır (kütüphanelerin hata
-iletilerinin parçasıdır). Yayımlanacak dosyayı bunlar olmadan derlemek için Windows'ta `powershell -File tools\release.ps1`, macOS'ta `./tools/bundle_macos.sh` kullanın.
 
 Ülke tablosunu yenilemek için DB-IP'nin "IP to Country Lite" CSV dosyasını indirip:
 

@@ -45,7 +45,7 @@ pub fn categorize(n: &str) -> Category {
         "dotnet", "git", "bash", "sh", "zsh", "fish", "powershell", "pwsh", "cmd", "conhost", "windowsterminal", "terminal", "iterm2", "ghostty", "warp", "kitty", "openconsole", "wsl", "wslhost", "wslservice", "vmmem", "vmmemwsl", "vmwp",
         "docker", "dockerd", "com.docker.backend", "docker desktop", "orbstack", "colima", "podman", "qemu-system-aarch64",
         "cursor", "windsurf", "antigravity ide", "agy", "zed", "sublime_text", "sublime text", "notepad++", "gh", "msbuild", "cl", "link", "clang", "clangd", "swift", "swift-frontend", "gcc", "go", "deno", "bun", "php", "ruby", "perl", "postgres", "pg_ctl", "mysqld", "redis-server", "mongod", "sqlservr", "nginx",
-        "httpd", "vbcscompiler", "servicehub.host.dotnet.x64", "ollama", "codex", "claude", "electron", "gitkraken", "postman", "insomnia", "pgadmin4", "dbeaver", "alacritty", "wezterm", "wezterm-gui", "nvim", "vim", "uv", "uvx", "pip", "npm", "pnpm", "yarn", "odoo-bin", "ngrok", "mcp-for-blender", "wsl-pro-service",
+        "httpd", "vbcscompiler", "servicehub.host.dotnet.x64", "ollama", "codex", "electron", "gitkraken", "postman", "insomnia", "pgadmin4", "dbeaver", "alacritty", "wezterm", "wezterm-gui", "nvim", "vim", "uv", "uvx", "pip", "npm", "pnpm", "yarn", "odoo-bin", "ngrok", "mcp-for-blender", "wsl-pro-service",
     ];
     const CHAT: &[&str] = &[
         "discord", "slack", "teams", "ms-teams", "msteams", "microsoft teams", "telegram", "whatsapp", "whatsapp.root", "signal", "skype", "zoom", "zoom.us", "thunderbird", "outlook", "olk", "microsoft outlook", "element", "viber", "wechat", "line", "messenger", "messages", "mail", "facetime", "hxoutlook", "mailspring",
@@ -515,7 +515,7 @@ impl Sampler {
 
         #[cfg(not(target_os = "macos"))]
         {
-            let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet).with_exe(UpdateKind::OnlyIfNotSet);
+            let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet);
             self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
             // Bellek ölçüsü özel çalışma kümesidir. Bu listede olmayan süreç için (iki okuma arasında
             // açılmışsa) çalışma kümesinin tamamı alınır.
