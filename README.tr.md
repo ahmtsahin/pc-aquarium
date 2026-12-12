@@ -36,10 +36,18 @@ Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Kü
 
 ## Kullanım
 
-[Son sürümün](../../releases/latest) zip dosyasını indir (Windows), aç ve `pc-aquarium.exe` dosyasına çift tıkla;
-kurulum yok. macOS ve Linux için şimdilik [kaynak koddan derleyin](#derleme). (Zip'i açmadan da çalışır, ama o zaman "Windows açılınca başlat" seçeneği geçici bir
-klasörü hatırlar.) Balığın üstüne gelince programın bellek, işlemci ve bağlantı
-bilgisi görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürkütür.
+[Son sürümden](../../releases/latest) indir; kurulum yok.
+
+- **Windows:** zip dosyasını aç ve `pc-aquarium.exe` dosyasına çift tıkla. (Zip'i açmadan da çalışır,
+  ama o zaman "Windows açılınca başlat" seçeneği geçici bir klasörü hatırlar.)
+- **Linux:** `tar.gz` dosyasını aç ve açılan klasörde `./pc-aquarium` komutunu çalıştır. x86-64 ve
+  glibc 2.35 ya da daha yenisi (Ubuntu 22.04 ve sonrası) ile ekran kartının Vulkan sürücüsü gerekir.
+  Masaüstlerine göre davranışı [Linux](#linux) bölümünde, uygulama menüsüne ekleme
+  [Derleme](#derleme) bölümünde yazılıdır.
+- **macOS:** şimdilik [kaynak koddan derle](#derleme).
+
+Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi görünür. **Sol tık** yem atar,
+**sağ tık** yakındaki balıkları ürkütür.
 
 | Tuş | İşlev |
 |---|---|

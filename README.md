@@ -193,11 +193,17 @@ Numbers, country names and the names of system programs follow the language too.
 
 ## Download
 
-Download the Windows zip from the [latest release](../../releases/latest), unzip it and double click
-`pc-aquarium.exe`. There is nothing to install. For macOS and Linux, [build it from source](#build-from-source) for now.
+Download it from the [latest release](../../releases/latest). There is nothing to install.
 
-- **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12), macOS 12+ (Metal), or Linux with a
-  Vulkan graphics driver (X11 or Wayland).
+| | |
+|---|---|
+| **Windows** | Get the zip, unzip it and double click `pc-aquarium.exe`. |
+| **Linux** | Get the `tar.gz`, unpack it and run `./pc-aquarium` in the unpacked folder. See [Linux](#linux) for how it behaves on each desktop, and [Build from source](#build-from-source) for adding it to the application menu. |
+| **macOS** | [Build it from source](#build-from-source) for now. |
+
+- **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12), macOS 12+ (Metal), or Linux
+  (x86-64, glibc 2.35 or newer: Ubuntu 22.04 and later) with a Vulkan graphics driver (X11 or
+  Wayland).
 - **Unzip it first.** It also runs straight from inside the zip, but "start with Windows" would
   then remember a temporary folder.
 - The exe is not code-signed, so Windows SmartScreen may ask once. Choose **More info**, then
