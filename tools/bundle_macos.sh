@@ -2,8 +2,14 @@
 # Builds the macOS release binary (without local paths embedded) and packages PC Aquarium.app.
 #
 # Usage:  ./tools/bundle_macos.sh [output_dir]
+#         UNIVERSAL=1 ./tools/bundle_macos.sh [output_dir]
 #
-# Produces <output_dir>/PC Aquarium.app (defaults to target/release).
+# Produces <output_dir>/PC Aquarium.app (defaults to target/release) and, next to it, the zip to
+# publish: pc-aquarium-<version>-macos-<arch>.zip.
+#
+# With UNIVERSAL=1 the program is built twice, for Apple Silicon and for Intel, and the two are
+# joined into one that runs on both (<arch> is then "universal"). Both targets must be installed:
+#   rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
 set -euo pipefail
 
@@ -29,9 +35,21 @@ for m in "${MAPS[@]}"; do
 done
 export CARGO_ENCODED_RUSTFLAGS="$RUSTFLAGS_JOINED"
 
-cargo build --release --locked --manifest-path "$ROOT/Cargo.toml"
-
-BIN="$ROOT/target/release/pc-aquarium"
+if [[ "${UNIVERSAL:-}" == "1" ]]; then
+    ARCH="universal"
+    SLICES=()
+    for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --release --locked --manifest-path "$ROOT/Cargo.toml" --target "$target"
+        SLICES+=("$ROOT/target/$target/release/pc-aquarium")
+    done
+    BIN="$ROOT/target/release/pc-aquarium-universal"
+    mkdir -p "$(dirname "$BIN")"
+    lipo -create -output "$BIN" "${SLICES[@]}"
+else
+    ARCH="$(uname -m)"
+    cargo build --release --locked --manifest-path "$ROOT/Cargo.toml"
+    BIN="$ROOT/target/release/pc-aquarium"
+fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n1)"
 APP_DIR="$OUT_DIR/PC Aquarium.app"
 rm -rf "$APP_DIR"
@@ -110,4 +128,11 @@ if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - "$APP_DIR"
 fi
 
+# The zip to publish. ditto packs the app the way Finder does, so the program stays executable
+# and the signature still verifies after unpacking.
+ZIP="$OUT_DIR/pc-aquarium-$VERSION-macos-$ARCH.zip"
+rm -f "$ZIP"
+ditto -c -k --keepParent "$APP_DIR" "$ZIP"
+
 echo "Built $APP_DIR ($VERSION)"
+echo "Built $ZIP"

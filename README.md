@@ -387,7 +387,9 @@ remapped out) using:
 ./tools/bundle_macos.sh
 ```
 
-which outputs `target/release/PC Aquarium.app`.
+which outputs `target/release/PC Aquarium.app` and, next to it, a zip of the app to publish. With
+`UNIVERSAL=1` in front of the command it builds one app for Apple Silicon and Intel Macs; the CI
+workflow has a job (started by hand) that does this.
 
 On Linux the build needs no development packages: the X11, Wayland and Vulkan libraries are
 loaded when the program runs. What has to be installed to run it is a Vulkan driver for your

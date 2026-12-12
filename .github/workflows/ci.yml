@@ -30,8 +30,63 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: ./tools/package_linux.sh dist
+      # The packed program on a bare Ubuntu 22.04 with nothing added but a Vulkan driver (a
+      # software one: these machines have no graphics card). The frame is kept to look at.
+      - name: Draw one frame
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mesa-vulkan-drivers
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/pc-aquarium-*/pc-aquarium --shot dist/linux-frame.png --demo --warm 20 --labels all --lang en --hour 13 --size 1920x1080
+          ls -l dist/linux-frame.png
+          # A drawn frame takes megabytes; a single flat colour packs into a few kilobytes.
+          if [ "$(wc -c < dist/linux-frame.png)" -lt 200000 ]; then echo "::warning::The frame is blank: the program ran, but nothing was drawn"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: pc-aquarium-linux
           path: dist/*.tar.gz
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-frame
+          path: dist/linux-frame.png
+          if-no-files-found: ignore
+
+  # The macOS download: one app for Apple Silicon and Intel Macs. Started by hand, like the Linux
+  # package.
+  macos-package:
+    name: macOS package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: UNIVERSAL=1 ./tools/bundle_macos.sh dist
+      # The packed app must hold both processor types and a signature that verifies.
+      - name: Check the app
+        run: |
+          lipo -info "dist/PC Aquarium.app/Contents/MacOS/pc-aquarium"
+          codesign --verify --deep --strict --verbose=2 "dist/PC Aquarium.app"
+          unzip -l dist/*.zip | tail -n 3
+      # It should also start and draw on this machine. The frame is kept to look at.
+      - name: Draw one frame
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          "dist/PC Aquarium.app/Contents/MacOS/pc-aquarium" --shot dist/macos-frame.png --demo --warm 20 --labels all --lang en --hour 13 --size 1920x1080
+          ls -l dist/macos-frame.png
+          if [ "$(wc -c < dist/macos-frame.png)" -lt 200000 ]; then echo "::warning::The frame is blank: the program ran, but nothing was drawn"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-aquarium-macos
+          path: dist/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-frame
+          path: dist/macos-frame.png
+          if-no-files-found: ignore

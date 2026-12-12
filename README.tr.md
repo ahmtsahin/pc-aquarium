@@ -182,6 +182,10 @@ macOS'ta imzalı `PC Aquarium.app` paketini yerel yollar olmadan oluşturmak iç
 ./tools/bundle_macos.sh
 ```
 
+Çıktı `target/release/PC Aquarium.app` ve yanında, yayımlanacak zip dosyasıdır. Komutun başına
+`UNIVERSAL=1` yazılırsa Apple Silicon ve Intel Mac'ler için tek bir uygulama derlenir; CI iş akışında
+bunu yapan (elle başlatılan) bir iş vardır.
+
 Linux'ta derleme için geliştirme paketi gerekmez: X11, Wayland ve Vulkan kitaplıkları program
 çalışırken yüklenir. Çalıştırmak için ekran kartının Vulkan sürücüsü (Debian ve Ubuntu'da
 `mesa-vulkan-drivers` ya da NVIDIA sürücüsü) ve X11'de `libxkbcommon-x11` kurulu olmalıdır. Programı
