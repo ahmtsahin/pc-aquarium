@@ -72,7 +72,7 @@ impl FishDraw {
             label: Some("fish bgl"),
             entries: &[bgl_uniform(0, vf), bgl_texture(1, f), bgl_texture(2, f), bgl_sampler(3, f, false)],
         });
-        let samp = sampler(device, "fish sampler", false, 8);
+        let samp = sampler(device, "fish sampler", false, gpu.anisotropy(8));
         let module = shader(device, "fish", &[SH_COMMON, SH_SCENE, SH_FISH]);
 
         let vattrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x3];

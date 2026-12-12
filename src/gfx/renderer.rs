@@ -134,7 +134,7 @@ impl Renderer {
         let noise_base = noise_pixels(256);
         let noise_mips = crate::fish::texgen::mip_chain(&noise_base, 256, false);
         let noise_tex = texture_rgba8(device, &gpu.queue, "noise", 256, false, &noise_mips);
-        let samp_repeat = sampler(device, "repeat", true, 4);
+        let samp_repeat = sampler(device, "repeat", true, gpu.anisotropy(4));
         // Düzeyi açıkça verilen okumalar (`textureSampleLevel`) bu örnekleyiciyle yapılır: `samp_repeat`
         // ile aynıdır, yalnız eşyönsüz süzmesi (anisotropy) kapalıdır. Bu okumalarda türev olmadığı
         // için ekran kartları eşyönsüz süzmeyi zaten uygulamaz. Mesa'nın yazılım çizicisi (llvmpipe)

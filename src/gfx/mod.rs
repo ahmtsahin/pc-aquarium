@@ -122,6 +122,19 @@ impl Gpu {
         }));
         Ok(Gpu { adapter, device, queue, lost, errors })
     }
+
+    /// Dokularda kullanılacak eşyönsüz süzme (anisotropy) derecesi. Yazılım çizicisinde (ekran
+    /// kartı sürücüsü yokken devreye giren Mesa llvmpipe gibi) 1 döner, yani süzme kapalıdır: orada
+    /// hem pahalıdır hem de Mesa'nın eski sürümlerinde bozuktur (25.0'dan önce tek kareyi onlarca
+    /// saniyede çizer; 25.0.x'te doku koordinatının sabit olduğu yerlerde, örneğin balık
+    /// gözlerinde, NaN üretir: siyah nokta ve çevresinde parlak hale).
+    pub fn anisotropy(&self, wanted: u16) -> u16 {
+        if self.adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+            1
+        } else {
+            wanted
+        }
+    }
 }
 
 pub fn shader(device: &wgpu::Device, label: &str, parts: &[&str]) -> wgpu::ShaderModule {
