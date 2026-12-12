@@ -3,18 +3,26 @@
 //! Windows'un bağlantı tablosu okunur; adresler yalnızca gömülü tabloda aranır.
 
 use super::geo::Geo;
-use std::ffi::c_void;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+#[cfg(windows)]
+use std::ffi::c_void;
+
+#[cfg(windows)]
 #[link(name = "iphlpapi")]
 extern "system" {
     fn GetExtendedTcpTable(table: *mut c_void, size: *mut u32, order: i32, af: u32, class: u32, reserved: u32) -> u32;
 }
 
+#[cfg(windows)]
 const AF_INET: u32 = 2;
+#[cfg(windows)]
 const AF_INET6: u32 = 23;
+#[cfg(windows)]
 const TCP_TABLE_OWNER_PID_CONNECTIONS: u32 = 4;
+#[cfg(windows)]
 const STATE_ESTABLISHED: u32 = 5;
+#[cfg(windows)]
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
 pub struct Conn {
@@ -25,6 +33,7 @@ pub struct Conn {
     pub key: u64,
 }
 
+#[cfg(windows)]
 fn raw_table(af: u32) -> Vec<u8> {
     let mut size: u32 = 0;
     // İlk çağrı yalnızca gereken boyutu öğrenmek içindir.
@@ -45,6 +54,7 @@ fn raw_table(af: u32) -> Vec<u8> {
     Vec::new()
 }
 
+#[cfg(windows)]
 fn u32_ne(b: &[u8], o: usize) -> u32 {
     u32::from_ne_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
@@ -61,6 +71,7 @@ fn fnv(parts: &[&[u8]]) -> u64 {
 }
 
 /// Kurulmuş, dışarıya giden bütün TCP bağlantıları.
+#[cfg(windows)]
 pub fn connections(geo: &Geo) -> Vec<Conn> {
     let mut out = Vec::new();
 
@@ -103,4 +114,41 @@ pub fn connections(geo: &Geo) -> Vec<Conn> {
         }
     }
     out
+}
+
+#[cfg(target_os = "macos")]
+pub fn connections(geo: &Geo) -> Vec<Conn> {
+    struct Ctx<'a> {
+        geo: &'a Geo,
+        out: Vec<Conn>,
+    }
+    unsafe extern "C" fn on_conn(
+        ctx: *mut std::ffi::c_void,
+        pid: u32,
+        is_v6: u8,
+        local_port: *const u8,
+        remote_ip: *const u8,
+        remote_port: *const u8,
+    ) {
+        let ctx = &mut *(ctx as *mut Ctx<'_>);
+        let lp = std::slice::from_raw_parts(local_port, 2);
+        let rp = std::slice::from_raw_parts(remote_port, 2);
+        if is_v6 == 0 {
+            let ip = std::slice::from_raw_parts(remote_ip, 4);
+            let addr = Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]);
+            if let Some(code) = ctx.geo.v4(addr) {
+                ctx.out.push(Conn { pid, code, key: fnv(&[&[4], lp, ip, rp]) });
+            }
+        } else {
+            let ip = std::slice::from_raw_parts(remote_ip, 16);
+            let mut a = [0u8; 16];
+            a.copy_from_slice(ip);
+            if let Some(code) = ctx.geo.v6(Ipv6Addr::from(a)) {
+                ctx.out.push(Conn { pid, code, key: fnv(&[&[6], lp, ip, rp]) });
+            }
+        }
+    }
+    let mut ctx = Ctx { geo, out: Vec::new() };
+    unsafe { super::macos_ffi::pa_tcp_connections(&mut ctx as *mut Ctx<'_> as *mut std::ffi::c_void, on_conn) };
+    ctx.out
 }

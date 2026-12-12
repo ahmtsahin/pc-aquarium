@@ -7,12 +7,18 @@ use super::geo::Geo;
 use crate::lang::{Lang, Msg};
 use super::{Category, ProcEntry, Snapshot};
 use std::collections::{HashMap, HashSet};
+#[cfg(any(not(target_os = "macos"), test))]
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
+#[cfg(not(target_os = "macos"))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+#[cfg(target_os = "macos")]
+use sysinfo::System;
 
 /// Tek başına yüzen balık sayısının üst sınırı; gerisi sürüye katılır.
 pub const MAX_SOLO: usize = 48;
@@ -24,31 +30,43 @@ const SOLO_MIN_MB: f32 = 1.0;
 
 /// Program adından (küçük harf, uzantısız) tür ailesini çıkarır.
 pub fn categorize(n: &str) -> Category {
-    const BROWSER: &[&str] = &["chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "arc", "iexplore", "chromium", "zen", "librewolf", "browser", "msedgewebview2", "waterfox", "thorium", "tor"];
+    const BROWSER: &[&str] = &[
+        "chrome", "google chrome", "msedge", "microsoft edge", "firefox", "opera", "opera_gx", "opera gx", "brave", "brave browser", "vivaldi", "arc", "safari", "orion", "iexplore", "chromium", "zen", "zen browser", "librewolf", "browser", "msedgewebview2", "waterfox", "thorium", "tor",
+        "com.apple.webkit.webcontent", "com.apple.webkit.networking", "com.apple.webkit.gpu", "webkit",
+    ];
     const SECURITY: &[&str] = &[
         "msmpeng", "nissrv", "mpdefendercoreservice", "securityhealthservice", "securityhealthsystray", "smartscreen", "sgrmbroker", "mssense", "sensendr", "avp", "avpui", "avgsvc", "avgui", "avastsvc", "avastui", "bdservicehost", "bdagent",
         "ekrn", "egui", "mbam", "mbamservice", "mcshield", "nortonsecurity", "sophosui", "wrsa", "msseces", "360tray",
+        "xprotect", "xprotectservice", "xprotectbehaviorservice", "mrt", "endpointsecurityd", "littlesnitch", "little snitch", "lulu", "falcon", "sentinelone",
     ];
     const DEV: &[&str] = &[
-        "code", "devenv", "idea64", "pycharm64", "clion64", "rider64", "webstorm64", "goland64", "rustrover64", "studio64", "phpstorm64", "datagrip64", "cargo", "rustc", "rust-analyzer", "node", "python", "pythonw", "python3", "java", "javaw",
-        "dotnet", "git", "bash", "sh", "powershell", "pwsh", "cmd", "conhost", "windowsterminal", "openconsole", "wsl", "wslhost", "wslservice", "vmmem", "vmmemwsl", "vmwp", "docker", "dockerd", "com.docker.backend", "docker desktop",
-        "cursor", "windsurf", "zed", "sublime_text", "notepad++", "gh", "msbuild", "cl", "link", "clang", "gcc", "go", "deno", "bun", "php", "ruby", "perl", "postgres", "pg_ctl", "mysqld", "redis-server", "mongod", "sqlservr", "nginx",
-        "httpd", "vbcscompiler", "servicehub.host.dotnet.x64", "ollama", "codex", "electron", "gitkraken", "postman", "insomnia", "pgadmin4", "dbeaver", "alacritty", "wezterm-gui", "nvim", "vim", "uv", "uvx", "pip", "npm", "pnpm", "yarn", "odoo-bin", "ngrok", "mcp-for-blender", "wsl-pro-service",
+        "code", "visual studio code", "devenv", "xcode", "xcodebuild", "sourcekit-lsp", "idea64", "intellij idea", "pycharm64", "pycharm", "clion64", "clion", "rider64", "rider", "webstorm64", "webstorm", "goland64", "goland", "rustrover64", "rustrover", "studio64", "android studio", "phpstorm64", "phpstorm", "datagrip64", "datagrip",
+        "cargo", "rustc", "rust-analyzer", "rust-analyzer-proc-macro-srv", "node", "python", "pythonw", "python3", "java", "javaw",
+        "dotnet", "git", "bash", "sh", "zsh", "fish", "powershell", "pwsh", "cmd", "conhost", "windowsterminal", "terminal", "iterm2", "ghostty", "warp", "kitty", "openconsole", "wsl", "wslhost", "wslservice", "vmmem", "vmmemwsl", "vmwp",
+        "docker", "dockerd", "com.docker.backend", "docker desktop", "orbstack", "colima", "podman", "qemu-system-aarch64",
+        "cursor", "windsurf", "antigravity ide", "agy", "zed", "sublime_text", "sublime text", "notepad++", "gh", "msbuild", "cl", "link", "clang", "clangd", "swift", "swift-frontend", "gcc", "go", "deno", "bun", "php", "ruby", "perl", "postgres", "pg_ctl", "mysqld", "redis-server", "mongod", "sqlservr", "nginx",
+        "httpd", "vbcscompiler", "servicehub.host.dotnet.x64", "ollama", "codex", "electron", "gitkraken", "postman", "insomnia", "pgadmin4", "dbeaver", "alacritty", "wezterm", "wezterm-gui", "nvim", "vim", "uv", "uvx", "pip", "npm", "pnpm", "yarn", "odoo-bin", "ngrok", "mcp-for-blender", "wsl-pro-service",
     ];
-    const CHAT: &[&str] = &["discord", "slack", "teams", "ms-teams", "msteams", "telegram", "whatsapp", "whatsapp.root", "signal", "skype", "zoom", "thunderbird", "outlook", "olk", "element", "viber", "wechat", "line", "messenger", "hxoutlook", "mailspring", "chatgpt", "copilot", "copilotapp", "copilotapphost", "copilot-runtime", "lm studio", "perplexity", "gemini"];
+    const CHAT: &[&str] = &[
+        "discord", "slack", "teams", "ms-teams", "msteams", "microsoft teams", "telegram", "whatsapp", "whatsapp.root", "signal", "skype", "zoom", "zoom.us", "thunderbird", "outlook", "olk", "microsoft outlook", "element", "viber", "wechat", "line", "messenger", "messages", "mail", "facetime", "hxoutlook", "mailspring",
+        "chatgpt", "copilot", "copilotapp", "copilotapphost", "copilot-runtime", "lm studio", "perplexity", "gemini",
+    ];
     const MEDIA: &[&str] = &[
-        "spotify", "vlc", "wmplayer", "mpc-hc64", "mpc-be64", "mpv", "itunes", "applemusic", "musicbee", "foobar2000", "obs64", "steam", "steamwebhelper", "steamservice", "epicgameslauncher", "epicwebhelper", "battle.net", "riotclientservices",
+        "spotify", "vlc", "iina", "wmplayer", "mpc-hc64", "mpc-be64", "mpv", "itunes", "music", "applemusic", "apple music", "tv", "photos", "podcasts", "quicktime player", "musicbee", "foobar2000", "obs", "obs64", "obs studio", "steam", "steam_osx", "steamwebhelper", "steamservice", "epicgameslauncher", "epicwebhelper", "battle.net", "riotclientservices",
         "riotclientux", "leagueclient", "leagueclientux", "valorant", "gamebar", "gamebarftserver", "xboxpcapp", "xboxpcappft", "gamingservices", "video.ui", "microsoft.media.player", "netflix", "tidal", "deezer", "potplayermini64", "kmplayer",
-        "audiodg", "origin", "eadesktop", "ubisoftconnect", "upc", "galaxyclient", "streamlabs obs", "twitch", "audacity", "winamp",
+        "audiodg", "origin", "eadesktop", "ubisoftconnect", "upc", "galaxyclient", "streamlabs obs", "twitch", "audacity", "winamp", "logic pro", "garageband",
     ];
     const OFFICE: &[&str] = &[
-        "winword", "excel", "powerpnt", "onenote", "msaccess", "mspub", "visio", "acrobat", "acrord32", "foxitpdfreader", "sumatrapdf", "notepad", "wordpad", "soffice", "soffice.bin", "onedrive", "dropbox", "googledrivefs", "notion", "obsidian",
-        "evernote", "calculatorapp", "mspaint", "snippingtool", "microsoft.notes", "todo", "officeclicktorun", "msoia", "sdxhelper", "filecoauth", "onenotem", "wps", "et", "wpp", "typora", "logseq", "anki", "calibre",
+        "winword", "microsoft word", "excel", "microsoft excel", "powerpnt", "microsoft powerpoint", "onenote", "microsoft onenote", "msaccess", "mspub", "visio", "acrobat", "acrord32", "foxitpdfreader", "sumatrapdf", "notepad", "wordpad", "textedit", "pages", "numbers", "keynote", "preview", "notes", "reminders", "calendar", "books", "soffice", "soffice.bin",
+        "onedrive", "dropbox", "googledrivefs", "google drive", "icloud drive", "notion", "obsidian", "evernote", "calculatorapp", "calculator", "mspaint", "snippingtool", "microsoft.notes", "todo", "officeclicktorun", "msoia", "sdxhelper", "filecoauth", "onenotem", "wps", "et", "wpp", "typora", "logseq", "anki", "calibre", "raycast", "alfred",
     ];
-    const CORE: &[&str] = &["system", "registry", "memory compression", "memcompression", "explorer", "lsass", "services", "csrss", "wininit", "winlogon", "smss", "secure system", "lsaiso"];
+    const CORE: &[&str] = &[
+        "system", "registry", "memory compression", "memcompression", "explorer", "lsass", "services", "csrss", "wininit", "winlogon", "smss", "secure system", "lsaiso",
+        "kernel_task", "launchd", "finder", "dock", "spotlight", "mds", "mds_stores", "loginwindow", "systemuiserver", "control center", "controlcenter", "notification center", "notificationcenter", "activity monitor", "system settings", "cfprefsd", "distnoted", "trustd", "securityd", "coreaudiod", "bluetoothd", "airportd", "configd", "powerd", "notifyd", "opendirectoryd", "fseventsd", "logd", "syslogd",
+    ];
     const GRAPHICS: &[&str] = &[
-        "dwm", "nvcontainer", "nvdisplay.container", "nvidia share", "nvidia overlay", "nvidia web helper", "nvsphelper64", "nvidia app", "amdrsserv", "radeonsoftware", "amdrssrcext", "atieclxx", "atiesrxx", "amdow", "amdfendrsr", "igfxem", "igfxcuiservice",
-        "blender", "photoshop", "illustrator", "afterfx", "adobe premiere pro", "gimp-2.10", "gimp-3", "gimp", "krita", "figma", "paintdotnet", "unity", "unrealeditor", "resolve", "inkscape", "lightroom", "substance 3d painter", "houdini", "maya", "3dsmax",
+        "dwm", "windowserver", "nvcontainer", "nvdisplay.container", "nvidia share", "nvidia overlay", "nvidia web helper", "nvsphelper64", "nvidia app", "amdrsserv", "radeonsoftware", "amdrssrcext", "atieclxx", "atiesrxx", "amdow", "amdfendrsr", "igfxem", "igfxcuiservice",
+        "blender", "photoshop", "adobe photoshop", "illustrator", "adobe illustrator", "afterfx", "after effects", "adobe premiere pro", "premiere pro", "gimp-2.10", "gimp-3", "gimp", "krita", "figma", "sketch", "pixelmator pro", "affinity photo", "affinity designer", "paintdotnet", "unity", "unrealeditor", "resolve", "davinci resolve", "final cut pro", "motion", "compressor", "inkscape", "lightroom", "substance 3d painter", "houdini", "maya", "3dsmax",
         "clipstudiopaint", "aseprite", "godot",
     ];
     let has = |list: &[&str]| list.contains(&n);
@@ -158,6 +176,9 @@ pub fn friendly(n: &str) -> Option<Name> {
         "blender" => both("Blender"),
         "photoshop" => both("Photoshop"),
         "pc-aquarium" => text(Msg::ProgThisApp),
+        "com.apple.webkit.webcontent" | "com.apple.webkit.networking" | "com.apple.webkit.gpu" => both("Safari (WebKit)"),
+        "steam_osx" => both("Steam"),
+        "zoom.us" => both("Zoom"),
         _ => None,
     }
 }
@@ -169,6 +190,7 @@ pub fn stem(name: &str) -> String {
 }
 
 /// svchost komut satırından hizmetin adını çıkarır: `-s Hizmet`, yoksa `-k grup`.
+#[cfg(any(not(target_os = "macos"), test))]
 fn service_from_cmd(cmd: &[OsString]) -> String {
     let args: Vec<String> = cmd.iter().map(|a| a.to_string_lossy().to_string()).collect();
     for flag in ["-s", "-k"] {
@@ -192,6 +214,13 @@ struct Group {
     pids: Vec<u32>,
 }
 
+#[cfg(target_os = "macos")]
+struct MacProc {
+    start_abstime: u64,
+    cpu_ns: u64,
+    name: String,
+}
+
 pub struct Sampler {
     sys: System,
     geo: Option<Geo>,
@@ -203,7 +232,14 @@ pub struct Sampler {
     /// Sonradan açılanlar: küçük de olsalar kendi balıklarını alırlar.
     promoted: HashSet<String>,
     /// Windows'un süreç listesinin okunduğu arabellek; ölçümler arasında saklanır.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     list_buf: Vec<u64>,
+    #[cfg(target_os = "macos")]
+    mac_cache: HashMap<u32, MacProc>,
+    #[cfg(target_os = "macos")]
+    mac_stats: Vec<super::macos_ffi::PaProcStat>,
+    #[cfg(target_os = "macos")]
+    prev_sample_t: Option<Instant>,
 }
 
 /// Her sürecin özel çalışma kümesi: (süreç numarası → bayt).
@@ -279,8 +315,61 @@ fn private_working_sets(buf: &mut Vec<u64>) -> HashMap<u32, u64> {
     out
 }
 
+/// Groups helper processes inside a macOS `.app` bundle (Renderer, GPU, Plugin, Electron)
+/// under the parent app's name, or returns the full executable filename when outside a bundle.
+#[cfg(target_os = "macos")]
+fn app_bundle_name(exe: &std::path::Path) -> Option<String> {
+    for comp in exe.components() {
+        let s = comp.as_os_str().to_string_lossy();
+        if s.len() > 4 && s[s.len() - 4..].eq_ignore_ascii_case(".app") {
+            let base = &s[..s.len() - 4];
+            if !base.is_empty() {
+                return Some(base.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Resolves a macOS process label from the raw path/name returned by `pa_proc_label`,
+/// grouping `.app` bundle helpers under the parent app name.
+#[cfg(target_os = "macos")]
+fn resolve_mac_name(pid: u32) -> String {
+    let mut buf = [0u8; 4096];
+    let n = unsafe { super::macos_ffi::pa_proc_label(pid as i32, buf.as_mut_ptr() as *mut std::ffi::c_char, buf.len() as i32) };
+    if n <= 0 {
+        return String::new();
+    }
+    let raw = String::from_utf8_lossy(&buf[..n as usize]).trim().to_string();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let p = std::path::Path::new(&raw);
+    if raw.starts_with('/') {
+        if let Some(bundle) = app_bundle_name(p) {
+            return bundle;
+        }
+        if let Some(file) = p.file_name().and_then(|f| f.to_str()) {
+            if !file.is_empty() {
+                return file.to_string();
+            }
+        }
+    }
+    raw
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_name(p: &sysinfo::Process) -> String {
+    p.name().to_string_lossy().to_string()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_memory(pid: u32, fallback: u64, private: &HashMap<u32, u64>) -> u64 {
+    private.get(&pid).copied().unwrap_or(fallback)
+}
+
 /// Windows dışında bu ölçü okunmaz: çalışma kümesinin tamamı kullanılır.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn private_working_sets(_buf: &mut Vec<u64>) -> HashMap<u32, u64> {
     HashMap::new()
 }
@@ -290,7 +379,22 @@ impl Sampler {
         let mut sys = System::new();
         sys.refresh_cpu_usage();
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
-        Sampler { sys, geo: Geo::load(), cores, prev_conns: HashSet::new(), first: true, baseline: HashSet::new(), promoted: HashSet::new(), list_buf: Vec::new() }
+        Sampler {
+            sys,
+            geo: Geo::load(),
+            cores,
+            prev_conns: HashSet::new(),
+            first: true,
+            baseline: HashSet::new(),
+            promoted: HashSet::new(),
+            list_buf: Vec::new(),
+            #[cfg(target_os = "macos")]
+            mac_cache: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            mac_stats: vec![super::macos_ffi::PaProcStat::default(); 2048],
+            #[cfg(target_os = "macos")]
+            prev_sample_t: None,
+        }
     }
 
     /// (süreç, ülke kodu, bağlantı kimliği)
@@ -302,20 +406,23 @@ impl Sampler {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    fn connections(&self) -> Vec<(u32, u16, u64)> {
+        match &self.geo {
+            Some(geo) => super::net::connections(geo).into_iter().map(|c| (c.pid, c.code, c.key)).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn connections(&self) -> Vec<(u32, u16, u64)> {
         Vec::new()
     }
 
     pub fn sample(&mut self) -> Snapshot {
         let first = self.first;
-        let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet);
-        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
-        // Bellek ölçüsü özel çalışma kümesidir. Bu listede olmayan süreç için (iki okuma arasında
-        // açılmışsa) çalışma kümesinin tamamı alınır.
-        let private = private_working_sets(&mut self.list_buf);
 
         // Bağlantılar: süreç başına ülke sayımı ve yeni açılanlar.
         let conns = self.connections();
@@ -353,35 +460,8 @@ impl Sampler {
         let mut groups: HashMap<String, Group> = HashMap::new();
         let mut school: Vec<ProcEntry> = Vec::new();
         let mut proc_count = 0u32;
-        for (pid, p) in self.sys.processes() {
-            let pid = pid.as_u32();
-            let name = p.name().to_string_lossy().to_string();
-            // 0 numaralı süreç "boşta" sayacıdır, gerçek bir program değildir.
-            if pid == 0 || name.is_empty() {
-                continue;
-            }
-            proc_count += 1;
+        let record_group = |groups: &mut HashMap<String, Group>, pid: u32, name: String, mem: u64, cpu: f32| {
             let key = stem(&name);
-            let mem = private.get(&pid).copied().unwrap_or_else(|| p.memory());
-            let cpu = p.cpu_usage() / self.cores;
-            if key == "svchost" {
-                let (conns, countries, fresh) = net_of(&[pid]);
-                school.push(ProcEntry {
-                    key: format!("svchost.exe#{pid}"),
-                    name,
-                    detail: service_from_cmd(p.cmd()),
-                    category: Category::SystemHost,
-                    school: true,
-                    mem_mb: mem as f32 / 1048576.0,
-                    cpu,
-                    procs: 1,
-                    pid,
-                    conns,
-                    countries,
-                    fresh,
-                });
-                continue;
-            }
             let g = groups.entry(key).or_default();
             if g.procs == 0 || mem > g.top_mem {
                 g.top_mem = mem;
@@ -392,6 +472,84 @@ impl Sampler {
             g.cpu += cpu;
             g.procs += 1;
             g.pids.push(pid);
+        };
+
+        #[cfg(target_os = "macos")]
+        {
+            let now = Instant::now();
+            let elapsed_ns = self.prev_sample_t.map(|t| now.duration_since(t).as_nanos() as u64).unwrap_or(0);
+            self.prev_sample_t = Some(now);
+            let mut n = unsafe { super::macos_ffi::pa_sample_procs(self.mac_stats.as_mut_ptr(), self.mac_stats.len() as i32) };
+            if n as usize == self.mac_stats.len() && self.mac_stats.len() < 8192 {
+                self.mac_stats.resize(self.mac_stats.len() * 2, super::macos_ffi::PaProcStat::default());
+                n = unsafe { super::macos_ffi::pa_sample_procs(self.mac_stats.as_mut_ptr(), self.mac_stats.len() as i32) };
+            }
+            let count = n.max(0) as usize;
+            let mut alive = HashSet::with_capacity(count);
+            for st in &self.mac_stats[..count] {
+                if st.pid == 0 {
+                    continue;
+                }
+                alive.insert(st.pid);
+                let (name, cpu) = match self.mac_cache.get_mut(&st.pid) {
+                    Some(prev) if prev.start_abstime == st.start_abstime => {
+                        let delta_ns = st.cpu_time_ns.saturating_sub(prev.cpu_ns);
+                        prev.cpu_ns = st.cpu_time_ns;
+                        let pct = if elapsed_ns > 0 { ((delta_ns as f64 / elapsed_ns as f64) * 100.0) as f32 / self.cores } else { 0.0 };
+                        (prev.name.clone(), pct.clamp(0.0, 100.0))
+                    }
+                    _ => {
+                        let resolved = resolve_mac_name(st.pid);
+                        self.mac_cache.insert(st.pid, MacProc { start_abstime: st.start_abstime, cpu_ns: st.cpu_time_ns, name: resolved.clone() });
+                        (resolved, 0.0)
+                    }
+                };
+                if name.is_empty() {
+                    continue;
+                }
+                proc_count += 1;
+                record_group(&mut groups, st.pid, name, st.footprint, cpu);
+            }
+            self.mac_cache.retain(|pid, _| alive.contains(pid));
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet);
+            self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+            // Bellek ölçüsü özel çalışma kümesidir. Bu listede olmayan süreç için (iki okuma arasında
+            // açılmışsa) çalışma kümesinin tamamı alınır.
+            let private = private_working_sets(&mut self.list_buf);
+            for (pid, p) in self.sys.processes() {
+                let pid = pid.as_u32();
+                let name = process_name(p);
+                // 0 numaralı süreç "boşta" sayacıdır, gerçek bir program değildir.
+                if pid == 0 || name.is_empty() {
+                    continue;
+                }
+                proc_count += 1;
+                let mem = process_memory(pid, p.memory(), &private);
+                let cpu = p.cpu_usage() / self.cores;
+                if stem(&name) == "svchost" {
+                    let (conns, countries, fresh) = net_of(&[pid]);
+                    school.push(ProcEntry {
+                        key: format!("svchost.exe#{pid}"),
+                        name,
+                        detail: service_from_cmd(p.cmd()),
+                        category: Category::SystemHost,
+                        school: true,
+                        mem_mb: mem as f32 / 1048576.0,
+                        cpu,
+                        procs: 1,
+                        pid,
+                        conns,
+                        countries,
+                        fresh,
+                    });
+                    continue;
+                }
+                record_group(&mut groups, pid, name, mem, cpu);
+            }
         }
 
         // Okunaklı adlar her ölçümde geçerli dile göre seçilir: dil değişince adlar da değişir.
@@ -483,6 +641,20 @@ mod tests {
         assert_eq!(categorize(&stem("svchost.exe")), Category::SystemHost);
         assert_eq!(categorize(&stem("Code.exe")), Category::Dev);
         assert_eq!(categorize(&stem("bilinmeyen.exe")), Category::Other);
+        assert_eq!(categorize("safari"), Category::Browser);
+        assert_eq!(categorize("windowserver"), Category::Graphics);
+        assert_eq!(categorize("finder"), Category::Core);
+        assert_eq!(categorize("messages"), Category::Chat);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_helpers_group_under_their_app_bundle() {
+        let p = std::path::Path::new("/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)");
+        assert_eq!(app_bundle_name(p).as_deref(), Some("Google Chrome"));
+        let p2 = std::path::Path::new("/Applications/WhatsApp.localized/WhatsApp.app/Contents/PlugIns/Intents.appex/Contents/MacOS/Intents");
+        assert_eq!(app_bundle_name(p2).as_deref(), Some("WhatsApp"));
+        assert_eq!(app_bundle_name(std::path::Path::new("/usr/local/bin/node")), None);
     }
 
     #[test]

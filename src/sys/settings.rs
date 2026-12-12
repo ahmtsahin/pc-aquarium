@@ -27,8 +27,22 @@ impl Default for Settings {
     }
 }
 
+#[cfg(windows)]
 fn path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("PC Aquarium").join("settings.txt"))
+}
+
+#[cfg(target_os = "macos")]
+fn path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Library").join("Application Support").join("PC Aquarium").join("settings.txt"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn path() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+        .map(|p| p.join("pc-aquarium").join("settings.txt"))
 }
 
 impl Settings {
@@ -141,7 +155,9 @@ mod reg {
     }
 }
 
+#[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(windows)]
 const RUN_NAME: &str = "PC Aquarium";
 
 /// Windows açılışında (duvar kâğıdı olarak) başlatılıyor mu?
@@ -181,14 +197,89 @@ pub fn registry_selftest() -> Result<(), String> {
     reg::delete(KEY, "deneme")
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const LAUNCH_AGENT_LABEL: &str = "com.pcaquarium.app";
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Library").join("LaunchAgents").join(format!("{LAUNCH_AGENT_LABEL}.plist")))
+}
+
+#[cfg(target_os = "macos")]
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_plist(exe: &str) -> String {
+    let escaped = xml_escape(exe);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+\t<key>Label</key>\n\
+\t<string>{LAUNCH_AGENT_LABEL}</string>\n\
+\t<key>ProgramArguments</key>\n\
+\t<array>\n\
+\t\t<string>{escaped}</string>\n\
+\t\t<string>--wallpaper</string>\n\
+\t</array>\n\
+\t<key>EnvironmentVariables</key>\n\
+\t<dict>\n\
+\t\t<key>MallocSpaceEfficient</key>\n\
+\t\t<string>1</string>\n\
+\t</dict>\n\
+\t<key>RunAtLoad</key>\n\
+\t<true/>\n\
+</dict>\n\
+</plist>\n"
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn autostart_enabled() -> bool {
+    launch_agent_path().map(|p| p.is_file()).unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let path = launch_agent_path().ok_or_else(|| super::tr("Ev klasörü bulunamadı", "Could not find home directory").to_string())?;
+    if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let content = launch_agent_plist(&exe.display().to_string());
+        std::fs::write(&path, content).map_err(|e| e.to_string())
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn autostart_enabled() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set_autostart(_on: bool) -> Result<(), String> {
-    Err(super::tr("yalnızca Windows'ta", "Windows only").to_string())
+    Err(super::tr("yalnızca Windows ve macOS'ta", "Windows and macOS only").to_string())
 }
 
 #[cfg(test)]
@@ -220,5 +311,16 @@ mod tests {
         assert_eq!(Settings::parse("labels\ntime=99\npanel=yes\nlang=xx\nscreen=sol\nunknown=1"), Settings::default());
         // Tanınan satırlar, bozuk satırların yanında da okunur.
         assert_eq!(Settings::parse("çöp\npanel=0\n").panel, false);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_launch_agent_plist_escapes_special_characters() {
+        let plist = launch_agent_plist("/Applications/PC & Aquarium/test<1>.app/Contents/MacOS/pc-aquarium");
+        assert!(plist.contains("<string>com.pcaquarium.app</string>"));
+        assert!(plist.contains("<string>/Applications/PC &amp; Aquarium/test&lt;1&gt;.app/Contents/MacOS/pc-aquarium</string>"));
+        assert!(plist.contains("<string>--wallpaper</string>"));
+        assert!(plist.contains("<key>MallocSpaceEfficient</key>"));
+        assert!(plist.contains("<true/>"));
     }
 }

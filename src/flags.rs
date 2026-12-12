@@ -723,7 +723,7 @@ const LETTER_PX: [u8; 2] = [27, 21];
 /// açılışta yüklenir ve hemen bırakılır. Eskiden yeni bir ülke koduyla karşılaşılınca yüklenirdi;
 /// diskten yazı tipi okumak o kareyi 30 ms geciktirir, balıklar bir an takılırdı.
 fn draw_letters() -> Vec<Letter> {
-    let Some(font) = crate::gfx::ui::load_font(&["seguisb.ttf", "segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf", "segoeui.ttf", "arial.ttf"]) else { return Vec::new() };
+    let Some(font) = crate::gfx::ui::load_badge_font() else { return Vec::new() };
     let mut letters = Vec::new();
     for px in LETTER_PX {
         for ch in ('A'..='Z').chain(['?']) {

@@ -4,13 +4,20 @@
 //! Simge kendi iş parçacığında, gizli bir pencereyle çalışır.
 
 use crate::lang::{self, Lang, Msg};
-use crate::sys::screens::{self, Choice, Screen};
+#[cfg(windows)]
+use crate::sys::screens::Screen;
+use crate::sys::screens::{self, Choice};
+#[cfg(windows)]
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +54,10 @@ const SCREEN_ID: u32 = 100;
 /// Dil alt menüsündeki öğeler: bu numara "Windows'un dili", sonrakiler diller.
 const LANG_ID: u32 = 200;
 
+#[cfg(windows)]
 const WM_TRAY: u32 = WM_APP + 1;
 
+#[cfg(windows)]
 struct State {
     send: Box<dyn Fn(TrayCmd) + Send>,
     flags: Arc<AtomicU32>,
@@ -56,11 +65,13 @@ struct State {
     taskbar_created: u32,
 }
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
 /// Menüyü verilen dilde ve durumda kurar. Ekran alt menüsü yalnızca birden çok ekran varken eklenir.
+#[cfg(windows)]
 unsafe fn build_menu(flags: u32, lang: Lang, screens: &[Screen]) -> HMENU {
     let t = |m: Msg| wide(lang::in_lang(m, lang));
     let check = |bit: u32| if flags & bit != 0 { MF_CHECKED } else { MF_UNCHECKED };
@@ -128,6 +139,7 @@ fn command_for(id: i32, screen_count: u32) -> Option<TrayCmd> {
     }
 }
 
+#[cfg(windows)]
 unsafe fn show_menu(hwnd: HWND, st: &State) {
     // Menü her açılışta geçerli dilde ve o an bağlı ekranlarla kurulur.
     let screens = screens::list();
@@ -144,6 +156,7 @@ unsafe fn show_menu(hwnd: HWND, st: &State) {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let st = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if !st.is_null() {
@@ -178,11 +191,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+#[cfg(windows)]
 pub struct Tray {
     hwnd: isize,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(windows)]
 impl Tray {
     /// Simgeyi oluşturur. `send`, menüden bir komut seçildiğinde simgenin iş parçacığında çağrılır.
     pub fn spawn(flags: Arc<AtomicU32>, send: Box<dyn Fn(TrayCmd) + Send>) -> Option<Tray> {
@@ -258,6 +273,7 @@ impl Tray {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
@@ -267,14 +283,125 @@ impl Drop for Tray {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct MacState {
+    send: Box<dyn Fn(TrayCmd)>,
+    flags: Arc<AtomicU32>,
+    screen_count: AtomicU32,
+}
+
+#[cfg(target_os = "macos")]
+pub struct Tray {
+    ptr: *mut std::ffi::c_void,
+    state: *mut MacState,
+}
+
+#[cfg(target_os = "macos")]
+impl Tray {
+    pub fn spawn(flags: Arc<AtomicU32>, send: Box<dyn Fn(TrayCmd) + Send>) -> Option<Tray> {
+        let icon = super::icon_rgba(64);
+        let state = Box::into_raw(Box::new(MacState { send, flags, screen_count: AtomicU32::new(1) }));
+
+        unsafe extern "C" fn fill_cb(ctx: *mut std::ffi::c_void, builder: *mut std::ffi::c_void) {
+            let st = &*(ctx as *const MacState);
+            let flags = st.flags.load(Ordering::Relaxed);
+            let lang = lang::current();
+            let screens = screens::list();
+            st.screen_count.store(screens.len() as u32, Ordering::Relaxed);
+
+            let add = |sub: *mut std::ffi::c_void, text: &str, id: i32, checked: bool| {
+                if let Ok(c) = std::ffi::CString::new(text) {
+                    super::macos_ffi::pa_menu_add_item(builder, sub, c.as_ptr(), id, if checked { 1 } else { 0 });
+                }
+            };
+            let t = |m: Msg| lang::in_lang(m, lang);
+            let on = |bit: u32| flags & bit != 0;
+
+            add(std::ptr::null_mut(), t(Msg::MenuWallpaper), 1, on(F_WALLPAPER));
+            add(std::ptr::null_mut(), t(Msg::MenuFullscreen), 2, false);
+
+            let count = screens.len() as u32;
+            if count >= 2 {
+                if let Ok(title) = std::ffi::CString::new(t(Msg::MenuScreen)) {
+                    let sub = super::macos_ffi::pa_menu_add_submenu(builder, title.as_ptr());
+                    let checked_idx = match Choice::from_code((flags >> F_SCREEN_SHIFT) as u8).effective(screens.len()) {
+                        Choice::One(n) => n as u32,
+                        Choice::All => count + 1,
+                    };
+                    for i in 0..screens.len() {
+                        let id = (SCREEN_ID + 1) as i32 + i as i32;
+                        add(sub, &screens::describe(&screens, i, lang), id, i as u32 + 1 == checked_idx);
+                    }
+                    add(sub, t(Msg::MenuAllScreens), (SCREEN_ID + 1 + count) as i32, checked_idx == count + 1);
+                }
+            }
+
+            super::macos_ffi::pa_menu_add_sep(builder);
+            add(std::ptr::null_mut(), t(Msg::MenuPanel), 4, on(F_PANEL));
+            add(std::ptr::null_mut(), t(Msg::MenuLabels), 3, false);
+            add(std::ptr::null_mut(), t(Msg::MenuTime), 5, false);
+            add(std::ptr::null_mut(), t(Msg::MenuDemo), 6, on(F_DEMO));
+            add(std::ptr::null_mut(), t(Msg::MenuScreenshot), 7, false);
+            super::macos_ffi::pa_menu_add_sep(builder);
+
+            let lang_title = if lang == Lang::En { "Language".to_string() } else { format!("{} / Language", t(Msg::MenuLanguage)) };
+            if let Ok(title) = std::ffi::CString::new(lang_title) {
+                let langs = super::macos_ffi::pa_menu_add_submenu(builder, title.as_ptr());
+                let chosen = ((flags >> F_LANG_SHIFT) & 0xF).min(lang::COUNT as u32);
+                add(langs, t(Msg::MenuLanguageAuto), LANG_ID as i32, chosen == 0);
+                for l in lang::ALL {
+                    let id = (LANG_ID + 1) as i32 + l.index() as i32;
+                    add(langs, l.native_name(), id, l.index() as u32 + 1 == chosen);
+                }
+            }
+
+            super::macos_ffi::pa_menu_add_sep(builder);
+            add(std::ptr::null_mut(), t(Msg::MenuAutostart), 8, on(F_AUTOSTART));
+            add(std::ptr::null_mut(), t(Msg::MenuQuit), 9, false);
+        }
+
+        unsafe extern "C" fn cmd_cb(ctx: *mut std::ffi::c_void, id: i32) {
+            let st = &*(ctx as *const MacState);
+            let count = st.screen_count.load(Ordering::Relaxed);
+            if let Some(c) = command_for(id, count) {
+                (st.send)(c);
+            }
+        }
+
+        unsafe extern "C" fn display_cb(ctx: *mut std::ffi::c_void) {
+            let st = &*(ctx as *const MacState);
+            (st.send)(TrayCmd::DisplaysChanged);
+        }
+
+        let ptr = unsafe { super::macos_ffi::pa_tray_create(icon.as_ptr(), 64, state as *mut std::ffi::c_void, fill_cb, cmd_cb, display_cb) };
+        if ptr.is_null() {
+            unsafe { drop(Box::from_raw(state)) };
+            return None;
+        }
+        Some(Tray { ptr, state })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            super::macos_ffi::pa_tray_destroy(self.ptr);
+            drop(Box::from_raw(self.state));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     fn two_screens() -> [Screen; 2] {
         [Screen { x: 0, y: 0, w: 1920, h: 1080, primary: true }, Screen { x: 1920, y: 4, w: 1920, h: 1080, primary: false }]
     }
 
+    #[cfg(windows)]
     fn text(menu: HMENU, item: u32, by: u32) -> String {
         let mut buf = [0u16; 160];
         let n = unsafe { GetMenuStringW(menu, item, buf.as_mut_ptr(), buf.len() as i32, by) };
@@ -282,6 +409,7 @@ mod tests {
     }
 
     /// Ana menüdeki alt menüler, sırasıyla: (konum, alt menü).
+    #[cfg(windows)]
     fn submenus(menu: HMENU) -> Vec<(i32, HMENU)> {
         unsafe { (0..GetMenuItemCount(menu)).map(|i| (i, GetSubMenu(menu, i))).filter(|m| !m.1.is_null()).collect() }
     }
@@ -308,6 +436,7 @@ mod tests {
         assert_eq!(command_for(12, 1), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_screen_submenu_lists_every_screen_and_marks_the_current_one() {
         let screens = two_screens();
@@ -343,6 +472,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_menu_is_written_in_every_language_and_marks_the_chosen_one() {
         let screens = two_screens();

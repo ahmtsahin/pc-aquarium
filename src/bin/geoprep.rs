@@ -23,7 +23,10 @@ fn turkish() -> bool {
     }
     #[cfg(not(windows))]
     {
-        false
+        std::env::var("LC_ALL")
+            .or_else(|_| std::env::var("LANG"))
+            .map(|v| v.to_lowercase().starts_with("tr"))
+            .unwrap_or(false)
     }
 }
 

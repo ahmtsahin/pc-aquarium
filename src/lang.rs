@@ -41,12 +41,20 @@ impl Lang {
         ALL.into_iter().find(|l| l.code() == code)
     }
 
+    /// Parses a language code from a BCP-47 or POSIX locale tag (e.g. "tr-TR", "en_US.UTF-8").
+    #[cfg(any(not(windows), test))]
+    pub fn from_locale(tag: &str) -> Option<Lang> {
+        let primary = tag.trim().split(['-', '_', '.', '@']).next()?;
+        Self::from_code(primary)
+    }
+
     /// Dilin kendi dilindeki adı: menüde hangi dil seçili olursa olsun tanınır.
     pub fn native_name(self) -> &'static str {
         ["English", "Türkçe", "Deutsch", "Français", "Español", "Italiano", "Português", "Русский"][self.index()]
     }
 
     /// Windows'un dil numarasının birincil kısmından (alt 10 bit) dil; desteklenmiyorsa `None`.
+    #[cfg(any(windows, test))]
     pub fn from_windows(primary: u16) -> Option<Lang> {
         match primary & 0x3ff {
             0x09 => Some(Lang::En),
@@ -95,9 +103,25 @@ pub fn system() -> Lang {
     Lang::from_windows(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }).unwrap_or(Lang::En)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn system() -> Lang {
-    Lang::En
+    let mut buf = [0u8; 32];
+    unsafe { crate::sys::macos_ffi::pa_system_lang(buf.as_mut_ptr() as *mut std::ffi::c_char, buf.len() as i32) };
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let tag = std::str::from_utf8(&buf[..len]).unwrap_or("");
+    Lang::from_locale(tag)
+        .or_else(|| std::env::var("LC_ALL").ok().and_then(|v| Lang::from_locale(&v)))
+        .or_else(|| std::env::var("LANG").ok().and_then(|v| Lang::from_locale(&v)))
+        .unwrap_or(Lang::En)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn system() -> Lang {
+    std::env::var("LC_ALL")
+        .ok()
+        .and_then(|v| Lang::from_locale(&v))
+        .or_else(|| std::env::var("LANG").ok().and_then(|v| Lang::from_locale(&v)))
+        .unwrap_or(Lang::En)
 }
 
 /// Geçerli dil: elle seçilen, yoksa Windows'unki.
@@ -278,8 +302,74 @@ texts! {
     ProgThisApp: "PC Aquarium (this app)", "PC Aquarium (bu uygulama)", "PC Aquarium (diese App)", "PC Aquarium (cette application)", "PC Aquarium (esta aplicación)", "PC Aquarium (questa app)", "PC Aquarium (este aplicativo)", "PC Aquarium (это приложение)";
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
+    const FOLLOW_MACOS: [&str; COUNT] = [
+        "Language: follows macOS ({})",
+        "Dil: macOS'un dili ({})",
+        "Sprache: wie macOS ({})",
+        "Langue : celle de macOS ({})",
+        "Idioma: el de macOS ({})",
+        "Lingua: quella di macOS ({})",
+        "Idioma: o do macOS ({})",
+        "Язык: как в macOS ({})",
+    ];
+    const AUTOSTART_ON: [&str; COUNT] = [
+        "Will start as wallpaper at login",
+        "Oturum açılınca duvar kâğıdı olarak başlayacak",
+        "Startet künftig bei der Anmeldung als Hintergrundbild",
+        "Démarrera à l'ouverture de session comme fond d'écran",
+        "Se iniciará al abrir sesión como fondo de pantalla",
+        "Si avvierà al login come sfondo",
+        "Vai iniciar no login como papel de parede",
+        "Будет запускаться при входе как обои",
+    ];
+    const HELP_WALLPAPER: [&str; COUNT] = [
+        "Click the desktop: feed   ·   Middle / Option+click: startle   ·   Hover a fish: details   ·   Settings and exit: the fish icon in the menu bar",
+        "Masaüstüne tıkla: yem at   ·   Orta / Option+tık: ürküt   ·   Balığın üstüne gel: bilgi   ·   Ayarlar ve çıkış: menü çubuğundaki balık simgesi",
+        "Desktop anklicken: füttern   ·   Mittel- / Wahltaste+Klick: aufscheuchen   ·   Maus auf einen Fisch: Details   ·   Einstellungen und Beenden: Fischsymbol in der Menüleiste",
+        "Cliquez sur le bureau : nourrir   ·   Clic du milieu / Option+clic : effrayer   ·   Survolez un poisson : détails   ·   Réglages et sortie : l'icône poisson dans la barre des menus",
+        "Clic en el escritorio: dar de comer   ·   Clic central / Opción+clic: asustar   ·   Pasa sobre un pez: detalles   ·   Ajustes y salir: el icono del pez en la barra de menús",
+        "Clic sul desktop: dai da mangiare   ·   Clic centrale / Opzione+clic: spaventa   ·   Passa su un pesce: dettagli   ·   Impostazioni e uscita: l'icona del pesce nella barra dei menu",
+        "Clique na área de trabalho: alimentar   ·   Clique do meio / Option+clique: assustar   ·   Passe sobre um peixe: detalhes   ·   Configurações e sair: o ícone do peixe na barra de menus",
+        "Щелчок по рабочему столу: покормить   ·   Средний / Option+щелчок: спугнуть   ·   Наведите на рыбу: сведения   ·   Настройки и выход: значок рыбы в строке меню",
+    ];
+    const MENU_LANG_AUTO: [&str; COUNT] = [
+        "Follow macOS",
+        "macOS'un dili",
+        "Wie macOS",
+        "Celle de macOS",
+        "El de macOS",
+        "Quella di macOS",
+        "O do macOS",
+        "Как в macOS",
+    ];
+    const MENU_AUTOSTART: [&str; COUNT] = [
+        "Start as wallpaper at login",
+        "Oturum açılınca duvar kâğıdı olarak başlat",
+        "Bei Anmeldung als Hintergrundbild starten",
+        "Démarrer à l'ouverture de session comme fond d'écran",
+        "Iniciar al abrir sesión como fondo de pantalla",
+        "Avvia al login come sfondo",
+        "Iniciar no login como papel de parede",
+        "Запускать при входе как обои",
+    ];
+    match msg {
+        Msg::LanguageFollowsWindows => Some(&FOLLOW_MACOS),
+        Msg::AutostartOn => Some(&AUTOSTART_ON),
+        Msg::HelpWallpaper => Some(&HELP_WALLPAPER),
+        Msg::MenuLanguageAuto => Some(&MENU_LANG_AUTO),
+        Msg::MenuAutostart => Some(&MENU_AUTOSTART),
+        _ => None,
+    }
+}
+
 /// Metnin verilen dildeki karşılığı.
 pub fn in_lang(msg: Msg, lang: Lang) -> &'static str {
+    #[cfg(target_os = "macos")]
+    if let Some(row) = macos_override(msg) {
+        return row[lang.index()];
+    }
     TABLE[msg as usize][lang.index()]
 }
 
@@ -493,5 +583,22 @@ mod tests {
         set(None);
         assert_eq!((choice(), choice_code()), (None, 0));
         assert_eq!(current(), system());
+    }
+
+    #[test]
+    fn macos_texts_and_locale_tags_are_consistent() {
+        for msg in [Msg::LanguageFollowsWindows, Msg::AutostartOn, Msg::HelpWallpaper, Msg::MenuLanguageAuto, Msg::MenuAutostart] {
+            let row = macos_override(msg).unwrap();
+            let base = TABLE[msg as usize];
+            for lang in ALL {
+                let t = row[lang.index()];
+                assert!(!t.trim().is_empty());
+                assert_eq!(t, t.trim());
+                assert_eq!(holes(t), holes(base[0]));
+            }
+        }
+        assert_eq!(Lang::from_locale("tr-TR"), Some(Lang::Tr));
+        assert_eq!(Lang::from_locale("pt_BR.UTF-8"), Some(Lang::Pt));
+        assert_eq!(Lang::from_locale("ja-JP"), None);
     }
 }

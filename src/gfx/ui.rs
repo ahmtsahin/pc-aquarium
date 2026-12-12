@@ -41,8 +41,38 @@ fn lin(c: Color) -> [f32; 4] {
     [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), c[3]]
 }
 
-const REGULAR_FONTS: [&str; 4] = ["segoeui.ttf", "arial.ttf", "tahoma.ttf", "verdana.ttf"];
-const BOLD_FONTS: [&str; 4] = ["seguisb.ttf", "segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf"];
+#[cfg(windows)]
+const REGULAR_FONTS: [(&str, u32); 4] = [("segoeui.ttf", 0), ("arial.ttf", 0), ("tahoma.ttf", 0), ("verdana.ttf", 0)];
+#[cfg(windows)]
+const BOLD_FONTS: [(&str, u32); 4] = [("seguisb.ttf", 0), ("segoeuib.ttf", 0), ("arialbd.ttf", 0), ("tahomabd.ttf", 0)];
+
+#[cfg(target_os = "macos")]
+const REGULAR_FONTS: [(&str, u32); 4] = [
+    ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+    ("/System/Library/Fonts/Supplemental/Verdana.ttf", 0),
+    ("/System/Library/Fonts/Supplemental/Tahoma.ttf", 0),
+    ("/System/Library/Fonts/LucidaGrande.ttc", 0),
+];
+#[cfg(target_os = "macos")]
+const BOLD_FONTS: [(&str, u32); 4] = [
+    ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0),
+    ("/System/Library/Fonts/Supplemental/Verdana Bold.ttf", 0),
+    ("/System/Library/Fonts/Supplemental/Tahoma Bold.ttf", 0),
+    ("/System/Library/Fonts/LucidaGrande.ttc", 1),
+];
+
+#[cfg(not(any(windows, target_os = "macos")))]
+const REGULAR_FONTS: [(&str, u32); 3] = [
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+    ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
+    ("/usr/share/fonts/TTF/DejaVuSans.ttf", 0),
+];
+#[cfg(not(any(windows, target_os = "macos")))]
+const BOLD_FONTS: [(&str, u32); 3] = [
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+    ("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", 0),
+    ("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", 0),
+];
 /// Bu kadar kare boyunca yeni harf gerekmezse yazı tipleri bellekten atılır.
 const FONT_IDLE_FRAMES: u32 = 900;
 
@@ -80,17 +110,27 @@ pub struct Painter {
     pub verts: Vec<UiVertex>,
 }
 
-pub fn load_font(names: &[&str]) -> Option<fontdue::Font> {
+pub fn load_font(specs: &[(&str, u32)]) -> Option<fontdue::Font> {
+    #[cfg(windows)]
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
-    for name in names {
+    for &(name, collection_index) in specs {
+        #[cfg(windows)]
         let path = std::path::Path::new(&windir).join("Fonts").join(name);
-        if let Ok(bytes) = std::fs::read(&path) {
-            if let Ok(font) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
+        #[cfg(not(windows))]
+        let path = std::path::Path::new(name);
+        if let Ok(bytes) = std::fs::read(path) {
+            let settings = fontdue::FontSettings { collection_index, ..fontdue::FontSettings::default() };
+            if let Ok(font) = fontdue::Font::from_bytes(bytes, settings) {
                 return Some(font);
             }
         }
     }
     None
+}
+
+/// Loads the bold font (or regular fallback) used for flag badges.
+pub fn load_badge_font() -> Option<fontdue::Font> {
+    load_font(&BOLD_FONTS).or_else(|| load_font(&REGULAR_FONTS))
 }
 
 impl Default for Painter {

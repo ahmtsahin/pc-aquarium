@@ -9,26 +9,39 @@
 //! * Yeni düzen (Windows 11 24H2 ve sonrası): simgeler de WorkerW de Progman'ın çocuğudur.
 //!   Pencere ya o WorkerW'nin içine konur ya da Progman'ın çocuğu yapılıp simgelerin hemen
 //!   altına dizilir.
+//!
+//! On macOS, places the window at `kCGDesktopWindowLevel` (above the system wallpaper
+//! and below desktop icons).
 
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::ptr::{null, null_mut};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn PrintWindow(hwnd: HWND, hdc: *mut c_void, flags: u32) -> BOOL;
 }
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+#[cfg(windows)]
 pub fn class_of(hwnd: HWND) -> String {
     let mut buf = [0u16; 128];
     let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
@@ -43,6 +56,7 @@ pub enum Strategy {
     Progman,
 }
 
+#[cfg(windows)]
 pub struct Desktop {
     pub progman: HWND,
     /// Simgelerin bulunduğu pencere.
@@ -53,11 +67,13 @@ pub struct Desktop {
     pub nested: bool,
 }
 
+#[cfg(windows)]
 struct Search {
     def_view: HWND,
     workerw: HWND,
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let found = &mut *(lparam as *mut Search);
     let view = FindWindowExW(hwnd, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null());
@@ -69,6 +85,7 @@ unsafe extern "system" fn enum_top(hwnd: HWND, lparam: LPARAM) -> BOOL {
     1
 }
 
+#[cfg(windows)]
 pub fn find_desktop() -> Option<Desktop> {
     unsafe {
         let progman = FindWindowW(wide("Progman").as_ptr(), null());
@@ -100,7 +117,9 @@ pub struct Attached {
 }
 
 /// Pencereyi masaüstünün arkasına yerleştirir. `rect`: ekran koordinatlarında (x, y, genişlik, yükseklik).
-pub fn attach(hwnd: HWND, rect: (i32, i32, i32, i32), prefer: Option<Strategy>) -> Result<Attached, String> {
+#[cfg(windows)]
+pub fn attach(handle: isize, rect: (i32, i32, i32, i32), prefer: Option<Strategy>) -> Result<Attached, String> {
+    let hwnd = handle as HWND;
     let d = find_desktop().ok_or_else(|| super::tr("Masaüstü penceresi bulunamadı.", "Could not find the desktop window.").to_string())?;
     let mut strategy = prefer.unwrap_or(Strategy::WorkerW);
     if d.workerw.is_null() {
@@ -140,13 +159,36 @@ pub fn attach(hwnd: HWND, rect: (i32, i32, i32, i32), prefer: Option<Strategy>) 
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn attach(handle: isize, rect: (i32, i32, i32, i32), _prefer: Option<Strategy>) -> Result<Attached, String> {
+    let wid = unsafe { super::macos_ffi::pa_attach_wallpaper(handle as *mut std::ffi::c_void, rect.0, rect.1, rect.2, rect.3) };
+    if wid == 0 {
+        return Err(super::tr("Pencere masaüstüne yerleştirilemedi.", "Could not place the window on the desktop.").to_string());
+    }
+    Ok(Attached { strategy: Strategy::WorkerW, nested: false })
+}
+
 /// Pencereyi masaüstü katmanından hemen ayırır. Pencerenin yok edilmesi olay döngüsüne
 /// bırakıldığı için (ve uygulama kapanırken hiç gerçekleşmeyebildiği için) son kare
 /// masaüstünde asılı kalmasın diye önce gizlenir ve bağı koparılır.
-pub fn detach(hwnd: HWND) {
+#[cfg(windows)]
+pub fn detach(handle: isize) {
+    let hwnd = handle as HWND;
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
         SetParent(hwnd, null_mut());
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn detach(handle: isize) {
+    unsafe { super::macos_ffi::pa_detach_wallpaper(handle as *mut std::ffi::c_void) };
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_regular_app(regular: bool) {
+    unsafe {
+        super::macos_ffi::pa_set_activation_policy(if regular { 1 } else { 0 });
     }
 }
 
@@ -162,6 +204,7 @@ pub enum Restore {
 }
 
 /// Akvaryum kaldırıldıktan sonra masaüstünün eski görüntüsüne dönmesini sağlar.
+#[cfg(windows)]
 pub fn restore_desktop(how: Restore) {
     let Some(d) = find_desktop_quiet() else { return };
     unsafe {
@@ -185,11 +228,15 @@ pub fn restore_desktop(how: Restore) {
     }
 }
 
+#[cfg(not(windows))]
+pub fn restore_desktop(_how: Restore) {}
+
 /// Masaüstü katmanının bir bölgesinin ortalama rengi (tanılama).
+#[cfg(windows)]
 pub fn probe_mean(region: (i32, i32, i32, i32)) -> Option<(u32, u32, u32)> {
     let d = find_desktop_quiet()?;
     let root = if d.nested { d.progman } else { d.workerw };
-    let (_, _, px) = capture_region(root, region)?;
+    let (_, _, px) = capture_region(root as isize, region)?;
     let n = (px.len() / 4).max(1) as u64;
     let mut s = [0u64; 3];
     for p in px.chunks_exact(4) {
@@ -200,7 +247,13 @@ pub fn probe_mean(region: (i32, i32, i32, i32)) -> Option<(u32, u32, u32)> {
     Some(((s[0] / n) as u32, (s[1] / n) as u32, (s[2] / n) as u32))
 }
 
+#[cfg(not(windows))]
+pub fn probe_mean(_region: (i32, i32, i32, i32)) -> Option<(u32, u32, u32)> {
+    None
+}
+
 /// `find_desktop` gibi, ama Progman'a ileti göndermeden yalnızca bakar.
+#[cfg(windows)]
 fn find_desktop_quiet() -> Option<Desktop> {
     unsafe {
         let progman = FindWindowW(wide("Progman").as_ptr(), null());
@@ -219,7 +272,9 @@ fn find_desktop_quiet() -> Option<Desktop> {
 }
 
 /// İmleç masaüstünün üstündeyse (başka bir pencerenin değil) pencere içi konumu.
-pub fn cursor_on_desktop(own: HWND) -> Option<(i32, i32)> {
+#[cfg(windows)]
+pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
+    let own = own as HWND;
     unsafe {
         let mut pt = POINT { x: 0, y: 0 };
         if GetCursorPos(&mut pt) == 0 {
@@ -239,24 +294,55 @@ pub fn cursor_on_desktop(own: HWND) -> Option<(i32, i32)> {
     }
 }
 
-pub fn left_button_down() -> bool {
+#[cfg(target_os = "macos")]
+pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
+    if own == 0 {
+        return None;
+    }
+    let view = own as *mut std::ffi::c_void;
+    let wid = unsafe { super::macos_ffi::pa_window_number(view) };
+    let (mut x, mut y) = (0.0f64, 0.0f64);
+    let ok = unsafe { super::macos_ffi::pa_cursor_on_desktop(view, wid, &mut x, &mut y) };
+    (ok != 0).then(|| (x.round() as i32, y.round() as i32))
+}
+
+#[cfg(windows)]
+pub fn feed_button_down() -> bool {
     // VK_LBUTTON = 1; en üst bit tuşun şu an basılı olduğunu gösterir.
     (unsafe { GetAsyncKeyState(1) } as u16 & 0x8000) != 0
 }
 
 /// Orta tuş (tekerlek tıklaması). Boş masaüstünde Windows bu tuşla bir şey yapmaz.
-pub fn middle_button_down() -> bool {
+#[cfg(windows)]
+pub fn startle_button_down() -> bool {
     // VK_MBUTTON = 4
     (unsafe { GetAsyncKeyState(4) } as u16 & 0x8000) != 0
 }
 
+#[cfg(target_os = "macos")]
+pub fn feed_button_down() -> bool {
+    let (mut left, mut opt) = (0u8, 0u8);
+    unsafe { super::macos_ffi::pa_mouse_buttons(&mut left, std::ptr::null_mut(), &mut opt) };
+    left != 0 && opt == 0
+}
+
+/// Middle-click or Option+left-click (for MacBook trackpads) startles the fish.
+#[cfg(target_os = "macos")]
+pub fn startle_button_down() -> bool {
+    let (mut left, mut mid, mut opt) = (0u8, 0u8, 0u8);
+    unsafe { super::macos_ffi::pa_mouse_buttons(&mut left, &mut mid, &mut opt) };
+    mid != 0 || (left != 0 && opt != 0)
+}
+
 /// Bir pencere (sol, üst, sağ, alt) bir ekranı (x, y, genişlik, yükseklik) neredeyse tümüyle kaplıyor mu?
+#[cfg(any(windows, test))]
 fn covers(win: (i32, i32, i32, i32), screen: (i32, i32, i32, i32)) -> bool {
     let w = (win.2.min(screen.0 + screen.2) - win.0.max(screen.0)).max(0) as f32;
     let h = (win.3.min(screen.1 + screen.3) - win.1.max(screen.1)).max(0) as f32;
     screen.2 > 0 && screen.3 > 0 && w * h >= 0.9 * screen.2 as f32 * screen.3 as f32
 }
 
+#[cfg(windows)]
 struct CoverSearch {
     own: HWND,
     foreground: HWND,
@@ -264,6 +350,7 @@ struct CoverSearch {
     covered: Vec<bool>,
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn enum_cover(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let search = &mut *(lparam as *mut CoverSearch);
     if hwnd == search.own || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
@@ -300,22 +387,36 @@ unsafe extern "system" fn enum_cover(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 /// Verilen ekranların her biri bir pencereyle (neredeyse) tümüyle kaplı mı?
-pub fn covered_screens(own: HWND, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
-    let mut search = CoverSearch { own, foreground: unsafe { GetForegroundWindow() }, screens: screens.to_vec(), covered: vec![false; screens.len()] };
+#[cfg(windows)]
+pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
+    let mut search = CoverSearch { own: own as HWND, foreground: unsafe { GetForegroundWindow() }, screens: screens.to_vec(), covered: vec![false; screens.len()] };
     unsafe { EnumWindows(Some(enum_cover), &mut search as *mut CoverSearch as LPARAM) };
     search.covered
 }
 
+#[cfg(target_os = "macos")]
+pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
+    if screens.is_empty() {
+        return Vec::new();
+    }
+    let own_wid = if own == 0 { 0 } else { unsafe { super::macos_ffi::pa_window_number(own as *mut std::ffi::c_void) } };
+    let rects: Vec<super::macos_ffi::PaRect> = screens.iter().map(|s| super::macos_ffi::PaRect { x: s.0, y: s.1, w: s.2, h: s.3 }).collect();
+    let mut flags = vec![0u8; screens.len()];
+    unsafe { super::macos_ffi::pa_covered_screens(own_wid, rects.as_ptr(), rects.len() as i32, flags.as_mut_ptr()) };
+    flags.into_iter().map(|f| f != 0).collect()
+}
+
 /// Akvaryumun göründüğü ekranların hepsi kaplıysa masaüstü görünmüyordur. Akvaryum iki ekrana
 /// yayılmışken biri açıkta kalıyorsa görünüyor sayılır.
-pub fn desktop_covered(own: HWND, screens: &[(i32, i32, i32, i32)]) -> bool {
+pub fn desktop_covered(own: isize, screens: &[(i32, i32, i32, i32)]) -> bool {
     !screens.is_empty() && covered_screens(own, screens).iter().all(|c| *c)
 }
 
 /// Bir pencerenin iç içe kaçıncı ataya kadar kimin çocuğu olduğunu yazar (tanılama için).
-pub fn describe(hwnd: HWND) -> String {
+#[cfg(windows)]
+pub fn describe(handle: isize) -> String {
     let mut out = String::new();
-    let mut cur = hwnd;
+    let mut cur = handle as HWND;
     for _ in 0..6 {
         if cur.is_null() {
             break;
@@ -329,10 +430,18 @@ pub fn describe(hwnd: HWND) -> String {
     out.trim_end_matches(" <- ").to_string()
 }
 
+#[cfg(target_os = "macos")]
+pub fn describe(handle: isize) -> String {
+    let wid = unsafe { super::macos_ffi::pa_window_number(handle as *mut std::ffi::c_void) };
+    format!("NSWindow#{wid} (kCGDesktopWindowLevel)")
+}
+
 /// Öz sınama: bir üst düzey pencereyi (masaüstü katmanını) Windows'a çizdirir ve istenen
 /// bölgesini RGBA olarak döndürür. Görüntü süreçten dışarı çıkmaz; yalnızca çizdiğimiz
 /// kareyle karşılaştırmak için kullanılır. `region`: ekran koordinatlarında (x, y, g, y).
-pub fn capture_region(root: HWND, region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
+#[cfg(windows)]
+pub fn capture_region(root: isize, region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
+    let root = root as HWND;
     unsafe {
         if root.is_null() {
             return None;
@@ -385,9 +494,20 @@ pub fn capture_region(root: HWND, region: (i32, i32, i32, i32)) -> Option<(u32, 
     }
 }
 
+#[cfg(not(windows))]
+pub fn capture_region(_root: isize, _region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
+    None
+}
+
 /// Pencerenin en üst atası (bağlandığı masaüstü katmanı).
-pub fn root_of(hwnd: HWND) -> HWND {
-    unsafe { GetAncestor(hwnd, GA_ROOT) }
+#[cfg(windows)]
+pub fn root_of(handle: isize) -> isize {
+    unsafe { GetAncestor(handle as HWND, GA_ROOT) as isize }
+}
+
+#[cfg(not(windows))]
+pub fn root_of(handle: isize) -> isize {
+    handle
 }
 
 #[cfg(test)]
@@ -412,7 +532,7 @@ mod tests {
 
     #[test]
     fn no_screens_means_nothing_is_covered() {
-        assert!(!desktop_covered(null_mut(), &[]));
-        assert_eq!(covered_screens(null_mut(), &[(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]).len(), 2);
+        assert!(!desktop_covered(0, &[]));
+        assert_eq!(covered_screens(0, &[(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]).len(), 2);
     }
 }

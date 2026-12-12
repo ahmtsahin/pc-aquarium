@@ -6,24 +6,40 @@
 //! sayılır: her kare tam olarak aynı sayıda yenileme boyunca gösterilir.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(any(windows, test))]
 use std::sync::Arc;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+#[cfg(windows)]
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 /// Yüksek duyarlıklı sayaç.
+#[cfg(windows)]
 pub fn qpc() -> i64 {
     let mut v = 0i64;
     unsafe { QueryPerformanceCounter(&mut v) };
     v
 }
 
+#[cfg(target_os = "macos")]
+pub fn qpc() -> i64 {
+    unsafe { super::macos_ffi::pa_qpc_ns() }
+}
+
 /// Sayacın bir saniyedeki adım sayısı.
+#[cfg(windows)]
 pub fn qpc_frequency() -> i64 {
     let mut v = 0i64;
     unsafe { QueryPerformanceFrequency(&mut v) };
     v.max(1)
+}
+
+#[cfg(target_os = "macos")]
+pub fn qpc_frequency() -> i64 {
+    1_000_000_000
 }
 
 pub struct Timing {
@@ -35,6 +51,7 @@ pub struct Timing {
 }
 
 /// Masaüstü bileştiricisinin (DWM) zamanlaması; alınamazsa `None`.
+#[cfg(windows)]
 pub fn timing() -> Option<Timing> {
     let mut info: DWM_TIMING_INFO = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<DWM_TIMING_INFO>() as u32;
@@ -48,6 +65,20 @@ pub fn timing() -> Option<Timing> {
     }
     let hz = if rate.uiDenominator > 0 && rate.uiNumerator > 0 { rate.uiNumerator as f32 / rate.uiDenominator as f32 } else { qpc_frequency() as f32 / period as f32 };
     Some(Timing { vblank, period, hz })
+}
+
+#[cfg(target_os = "macos")]
+static LAST_VBLANK_NS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+#[cfg(target_os = "macos")]
+pub fn timing() -> Option<Timing> {
+    let (mut hz, mut period) = (0.0f64, 0i64);
+    if unsafe { super::macos_ffi::pa_vsync_timing(&mut hz, &mut period) } == 0 || period <= 0 {
+        return None;
+    }
+    let last = LAST_VBLANK_NS.load(Ordering::Relaxed);
+    let vblank = if last > 0 { last } else { qpc() };
+    Some(Timing { vblank, period, hz: hz as f32 })
 }
 
 /// Saniyedeki kare sınırı için kaç yenilemede bir kare çizileceği (60 Hz ekranda 30 kare → 2).
@@ -68,6 +99,7 @@ pub fn divisor(refresh_hz: f32, target_fps: f32) -> Option<u32> {
     }
 }
 
+#[cfg(windows)]
 struct Shared {
     /// Kaç yenilemede bir haber verileceği; 0 ise durur.
     step: AtomicU32,
@@ -84,11 +116,13 @@ struct Shared {
 ///
 /// Bekleme (`DwmFlush`) olay döngüsünü tıkamasın diye ayrı iş parçacığında yapılır; döngü,
 /// haber gelmezse kendi zamanlayıcısıyla devam eder.
+#[cfg(windows)]
 pub struct Ticker {
     shared: Arc<Shared>,
     thread: std::thread::Thread,
 }
 
+#[cfg(windows)]
 impl Ticker {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Option<Ticker> {
         let first = timing()?;
@@ -128,6 +162,7 @@ impl Ticker {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Ticker {
     fn drop(&mut self) {
         self.shared.quit.store(true, Ordering::Relaxed);
@@ -135,6 +170,7 @@ impl Drop for Ticker {
     }
 }
 
+#[cfg(windows)]
 fn run(shared: &Shared, wake: impl Fn()) {
     let mut count = 0u32;
     // Önceki beklemenin dönüş anı (yalnızca art arda yapılan beklemeler için).
@@ -196,6 +232,107 @@ fn run(shared: &Shared, wake: impl Fn()) {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct MacTickerCtx {
+    step: AtomicU32,
+    count: AtomicU32,
+    pending: AtomicBool,
+    millihertz: AtomicU32,
+    wake: std::sync::Mutex<Box<dyn Fn() + Send>>,
+}
+
+#[cfg(target_os = "macos")]
+pub struct Ticker {
+    dl: *mut std::ffi::c_void,
+    ctx: *mut MacTickerCtx,
+    lock: std::sync::Mutex<()>,
+}
+
+#[cfg(target_os = "macos")]
+unsafe impl Send for Ticker {}
+
+#[cfg(target_os = "macos")]
+impl Ticker {
+    pub fn spawn(wake: impl Fn() + Send + 'static) -> Option<Ticker> {
+        let first = timing()?;
+        let ctx = Box::into_raw(Box::new(MacTickerCtx {
+            step: AtomicU32::new(0),
+            count: AtomicU32::new(0),
+            pending: AtomicBool::new(false),
+            millihertz: AtomicU32::new((first.hz * 1000.0) as u32),
+            wake: std::sync::Mutex::new(Box::new(wake)),
+        }));
+        unsafe extern "C" fn on_vblank(ctx: *mut std::ffi::c_void, vblank_ns: i64, _period_ns: i64, hz: f64) {
+            let st = &*(ctx as *const MacTickerCtx);
+            LAST_VBLANK_NS.store(vblank_ns, Ordering::Relaxed);
+            if hz >= 20.0 && hz <= 1000.0 {
+                st.millihertz.store((hz * 1000.0).round() as u32, Ordering::Relaxed);
+            }
+            let step = st.step.load(Ordering::Relaxed);
+            if step == 0 {
+                return;
+            }
+            let next = st.count.fetch_add(1, Ordering::Relaxed) + 1;
+            if next >= step {
+                st.count.store(0, Ordering::Relaxed);
+                if !st.pending.swap(true, Ordering::Relaxed) {
+                    if let Ok(w) = st.wake.lock() {
+                        w();
+                    }
+                }
+            }
+        }
+        let dl = unsafe { super::macos_ffi::pa_display_link_create(on_vblank, ctx as *mut std::ffi::c_void) };
+        if dl.is_null() {
+            unsafe { drop(Box::from_raw(ctx)) };
+            return None;
+        }
+        Some(Ticker { dl, ctx, lock: std::sync::Mutex::new(()) })
+    }
+
+    pub fn set_step(&self, step: u32) {
+        let _g = self.lock.lock();
+        let ctx = unsafe { &*self.ctx };
+        let prev = ctx.step.swap(step, Ordering::Relaxed);
+        if prev != step {
+            if step == 0 {
+                ctx.count.store(0, Ordering::Relaxed);
+                unsafe { super::macos_ffi::pa_display_link_set_running(self.dl, 0) };
+            } else if prev == 0 {
+                ctx.count.store(0, Ordering::Relaxed);
+                unsafe { super::macos_ffi::pa_display_link_set_running(self.dl, 1) };
+            }
+        }
+    }
+
+    pub fn hz(&self) -> Option<f32> {
+        let ctx = unsafe { &*self.ctx };
+        match ctx.millihertz.load(Ordering::Relaxed) {
+            0 => None,
+            m => Some(m as f32 / 1000.0),
+        }
+    }
+
+    pub fn healthy(&self) -> bool {
+        true
+    }
+
+    pub fn ack(&self) {
+        let ctx = unsafe { &*self.ctx };
+        ctx.pending.store(false, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        unsafe {
+            super::macos_ffi::pa_display_link_destroy(self.dl);
+            drop(Box::from_raw(self.ctx));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +371,7 @@ mod tests {
 
     #[test]
     fn ticker_reports_every_nth_refresh() {
+        use std::time::{Duration, Instant};
         // Bileştirici yoksa (ekransız oturum) sınanacak bir şey de yoktur.
         let hits = Arc::new(AtomicU32::new(0));
         let seen = hits.clone();
