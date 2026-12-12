@@ -125,7 +125,7 @@ impl Renderer {
         let globals_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals bgl"), entries: &[bgl_uniform(0, vf)] });
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene bgl"),
-            entries: &[bgl_uniform(0, vf), bgl_texture(1, f), bgl_sampler(2, f, false), bgl_depth(3, f, false), bgl_sampler(4, f, true), bgl_texture(5, f)],
+            entries: &[bgl_uniform(0, vf), bgl_texture(1, f), bgl_sampler(2, f, false), bgl_depth(3, f, false), bgl_sampler(4, f, true), bgl_texture(5, f), bgl_sampler(6, f, false)],
         });
         let caustic_tex = target_texture(device, "caustics", CAUSTIC_SIZE, CAUSTIC_SIZE, wgpu::TextureFormat::Rg16Float, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let shadow_tex = target_texture(device, "shadow", SHADOW_SIZE, SHADOW_SIZE, DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
@@ -135,6 +135,12 @@ impl Renderer {
         let noise_mips = crate::fish::texgen::mip_chain(&noise_base, 256, false);
         let noise_tex = texture_rgba8(device, &gpu.queue, "noise", 256, false, &noise_mips);
         let samp_repeat = sampler(device, "repeat", true, 4);
+        // Düzeyi açıkça verilen okumalar (`textureSampleLevel`) bu örnekleyiciyle yapılır: `samp_repeat`
+        // ile aynıdır, yalnız eşyönsüz süzmesi (anisotropy) kapalıdır. Bu okumalarda türev olmadığı
+        // için ekran kartları eşyönsüz süzmeyi zaten uygulamaz. Mesa'nın yazılım çizicisi (llvmpipe)
+        // ise 25.0'dan önce uygular; komşu piksellerin koordinatları birbirinden uzaksa (ışık
+        // hüzmelerinde hep öyledir) tek karenin çizimi bir dakikayı bulur.
+        let samp_level = sampler(device, "repeat level", true, 1);
         let samp_clamp = sampler(device, "clamp", false, 1);
         let samp_shadow = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow"),
@@ -162,6 +168,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&shadow_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&samp_shadow) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&view(&noise_tex)) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&samp_level) },
             ],
         });
 

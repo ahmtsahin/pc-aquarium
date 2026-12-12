@@ -25,7 +25,7 @@ fn fs_background(in: FullOut) -> @location(0) vec4<f32> {
     let dir = view_dir(in.uv);
     var c = water_radiance(dir);
     // Uzaktaki bulanık su kütlesine hafif bir doku.
-    let n = textureSampleLevel(noise_tex, samp_repeat, in.uv * vec2<f32>(1.6, 0.9) + vec2<f32>(G.cam_pos.w * 0.004, 0.0), 0.0).r;
+    let n = textureSampleLevel(noise_tex, samp_level, in.uv * vec2<f32>(1.6, 0.9) + vec2<f32>(G.cam_pos.w * 0.004, 0.0), 0.0).r;
     c = c * (0.93 + 0.14 * n);
     return vec4<f32>(c, 1.0);
 }
@@ -97,8 +97,8 @@ fn fs_scenery(in: SOut) -> @location(0) vec4<f32> {
         sparkle = pow(n2.b, 14.0) * 2.5;
     } else if (mat < 1.5) {
         // Kaya: çatlaklar koyu, üst yüzeyler yosunlu.
-        let tri = textureSampleLevel(noise_tex, samp_repeat, lp.xy * 0.19 + lp.zz * vec2<f32>(0.13, 0.17), 0.0);
-        let fine = textureSampleLevel(noise_tex, samp_repeat, lp.xy * 0.9 + lp.zx * 0.7, 0.0);
+        let tri = textureSampleLevel(noise_tex, samp_level, lp.xy * 0.19 + lp.zz * vec2<f32>(0.13, 0.17), 0.0);
+        let fine = textureSampleLevel(noise_tex, samp_level, lp.xy * 0.9 + lp.zx * 0.7, 0.0);
         albedo = albedo * (0.55 + 0.8 * tri.r) * (0.8 + 0.4 * fine.g);
         albedo = albedo * (0.5 + 0.5 * smoothstep(0.2, 0.6, tri.b));
         let algae = smoothstep(0.3, 0.9, n.y) * smoothstep(0.35, 0.65, tri.g);
@@ -108,7 +108,7 @@ fn fs_scenery(in: SOut) -> @location(0) vec4<f32> {
         albedo = albedo * (0.8 + 0.4 * n2.r);
     } else {
         trans = 0.3;
-        let fine = textureSampleLevel(noise_tex, samp_repeat, lp.xy * 1.3 + lp.zx * 0.9, 0.0);
+        let fine = textureSampleLevel(noise_tex, samp_level, lp.xy * 1.3 + lp.zx * 0.9, 0.0);
         albedo = albedo * (0.75 + 0.5 * fine.r);
     }
     let sun = sun_light(wp);
@@ -140,8 +140,8 @@ fn vs_surface(@location(0) pos: vec3<f32>) -> WOut {
 fn fs_surface(in: WOut) -> @location(0) vec4<f32> {
     let wp = in.wpos;
     let t = G.cam_pos.w;
-    let a = textureSampleLevel(noise_tex, samp_repeat, wp.xz * 0.031 + vec2<f32>(t * 0.012, t * 0.007), 0.0).rg;
-    let b = textureSampleLevel(noise_tex, samp_repeat, wp.xz * 0.083 - vec2<f32>(t * 0.019, -t * 0.012), 0.0).gb;
+    let a = textureSampleLevel(noise_tex, samp_level, wp.xz * 0.031 + vec2<f32>(t * 0.012, t * 0.007), 0.0).rg;
+    let b = textureSampleLevel(noise_tex, samp_level, wp.xz * 0.083 - vec2<f32>(t * 0.019, -t * 0.012), 0.0).gb;
     let slope = (a - vec2<f32>(0.5, 0.5)) * 1.1 + (b - vec2<f32>(0.5, 0.5)) * 0.55;
     let n = normalize(vec3<f32>(slope.x, -1.0, slope.y));
     let v = normalize(wp - G.cam_pos.xyz);
