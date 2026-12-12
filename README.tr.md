@@ -44,7 +44,9 @@ Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Kü
   glibc 2.35 ya da daha yenisi (Ubuntu 22.04 ve sonrası) ile ekran kartının Vulkan sürücüsü gerekir.
   Masaüstlerine göre davranışı [Linux](#linux) bölümünde, uygulama menüsüne ekleme
   [Derleme](#derleme) bölümünde yazılıdır.
-- **macOS:** şimdilik [kaynak koddan derle](#derleme).
+- **macOS:** macOS zip dosyasını aç ve **PC Aquarium** uygulamasını çalıştır (Apple Silicon ve Intel
+  Mac'ler için tek uygulama). Uygulama Apple'ın onayından geçmediği için macOS ilk açılışta engeller:
+  **Sistem Ayarları**'nda **Gizlilik ve Güvenlik** bölümüne girip **Yine de Aç**'ı seç.
 
 Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi görünür. **Sol tık** yem atar,
 **sağ tık** yakındaki balıkları ürkütür.

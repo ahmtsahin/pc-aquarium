@@ -199,7 +199,7 @@ Download it from the [latest release](../../releases/latest). There is nothing t
 |---|---|
 | **Windows** | Get the zip, unzip it and double click `pc-aquarium.exe`. |
 | **Linux** | Get the `tar.gz`, unpack it and run `./pc-aquarium` in the unpacked folder. See [Linux](#linux) for how it behaves on each desktop, and [Build from source](#build-from-source) for adding it to the application menu. |
-| **macOS** | [Build it from source](#build-from-source) for now. |
+| **macOS** | Get the macOS zip, unzip it and open **PC Aquarium**. It is one app for Apple Silicon and Intel Macs. |
 
 - **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12), macOS 12+ (Metal), or Linux
   (x86-64, glibc 2.35 or newer: Ubuntu 22.04 and later) with a Vulkan graphics driver (X11 or
@@ -208,6 +208,8 @@ Download it from the [latest release](../../releases/latest). There is nothing t
   then remember a temporary folder.
 - The exe is not code-signed, so Windows SmartScreen may ask once. Choose **More info**, then
   **Run anyway**. You can also [build it yourself](#build-from-source).
+- The Mac app is not notarized by Apple, so macOS blocks its first start. Open **System Settings**,
+  go to **Privacy & Security** and choose **Open Anyway**.
 
 ## Linux
 
