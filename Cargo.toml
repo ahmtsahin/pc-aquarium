@@ -1,6 +1,6 @@
 [package]
 name = "pc-aquarium"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "PC Aquarium: every running program is a fish"
 readme = "README.md"
