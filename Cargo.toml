@@ -5,7 +5,7 @@ edition = "2021"
 description = "PC Aquarium: every running program is a fish"
 readme = "README.md"
 license = "MIT"
-keywords = ["aquarium", "wallpaper", "wgpu", "windows", "macos", "system-monitor"]
+keywords = ["aquarium", "wallpaper", "wgpu", "windows", "macos", "linux", "system-monitor"]
 categories = ["visualization", "graphics"]
 default-run = "pc-aquarium"
 
@@ -43,6 +43,11 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
+
+# Linux: ikisi de winit'in zaten kullandığı kitaplıklardır, derlemeye yeni bir şey eklemez.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 
 # Geliştirme derlemesinde de akıcı çalışsın diye bağımlılıklar optimize edilir.
 [profile.dev]

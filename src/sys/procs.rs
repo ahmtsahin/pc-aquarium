@@ -1,13 +1,14 @@
 //! Çalışan programların örneklenmesi: ad, bellek, işlemci, bağlantılar.
 //!
 //! Aynı programın bütün süreçleri tek balıkta toplanır (Chrome'un onlarca süreci tek balinadır);
-//! Windows'un hizmet barındırıcıları (svchost) ise tek tek sürü üyesi olur.
+//! Windows'un hizmet barındırıcıları (svchost) ise tek tek sürü üyesi olur. Linux'ta onların
+//! karşılığı arka plan hizmetleridir (systemd birimleri).
 
 use super::geo::Geo;
 use crate::lang::{Lang, Msg};
 use super::{Category, ProcEntry, Snapshot};
 use std::collections::{HashMap, HashSet};
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(any(target_os = "macos", target_os = "linux")), test))]
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -15,9 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use sysinfo::System;
 
 /// Tek başına yüzen balık sayısının üst sınırı; gerisi sürüye katılır.
@@ -28,16 +29,23 @@ pub const MAX_SCHOOL: usize = 90;
 /// yardımcılar kitaplıklarını yükleyip beklemektedir; sürüye katılırlar.
 const SOLO_MIN_MB: f32 = 1.0;
 
+/// Linux: tanınmayan bir arka plan hizmeti bundan küçükse (MB) sürüye katılır; büyükse öteki
+/// programlar gibi kendi balığını alabilir.
+#[cfg(target_os = "linux")]
+const SERVICE_SOLO_MB: f32 = 100.0;
+
 /// Program adından (küçük harf, uzantısız) tür ailesini çıkarır.
 pub fn categorize(n: &str) -> Category {
     const BROWSER: &[&str] = &[
         "chrome", "google chrome", "msedge", "microsoft edge", "firefox", "opera", "opera_gx", "opera gx", "brave", "brave browser", "vivaldi", "arc", "safari", "orion", "iexplore", "chromium", "zen", "zen browser", "librewolf", "browser", "msedgewebview2", "waterfox", "thorium", "tor",
         "com.apple.webkit.webcontent", "com.apple.webkit.networking", "com.apple.webkit.gpu", "webkit",
+        "firefox-esr", "firefox-bin", "chromium-browser", "google-chrome", "brave-browser", "vivaldi-bin", "microsoft-edge", "epiphany", "falkon", "konqueror", "floorp", "zen-bin", "midori", "qutebrowser", "thorium-browser", "palemoon", "angelfish",
     ];
     const SECURITY: &[&str] = &[
         "msmpeng", "nissrv", "mpdefendercoreservice", "securityhealthservice", "securityhealthsystray", "smartscreen", "sgrmbroker", "mssense", "sensendr", "avp", "avpui", "avgsvc", "avgui", "avastsvc", "avastui", "bdservicehost", "bdagent",
         "ekrn", "egui", "mbam", "mbamservice", "mcshield", "nortonsecurity", "sophosui", "wrsa", "msseces", "360tray",
         "xprotect", "xprotectservice", "xprotectbehaviorservice", "mrt", "endpointsecurityd", "littlesnitch", "little snitch", "lulu", "falcon", "sentinelone",
+        "clamd", "freshclam", "clamscan", "fail2ban-server", "firewalld", "opensnitchd", "opensnitch-ui", "wdavdaemon", "mdatp", "falcon-sensor", "falcond", "osqueryd", "wazuh-agentd", "auditd", "keepassxc", "bitwarden", "1password",
     ];
     const DEV: &[&str] = &[
         "code", "visual studio code", "devenv", "xcode", "xcodebuild", "sourcekit-lsp", "idea64", "intellij idea", "pycharm64", "pycharm", "clion64", "clion", "rider64", "rider", "webstorm64", "webstorm", "goland64", "goland", "rustrover64", "rustrover", "studio64", "android studio", "phpstorm64", "phpstorm", "datagrip64", "datagrip",
@@ -46,28 +54,44 @@ pub fn categorize(n: &str) -> Category {
         "docker", "dockerd", "com.docker.backend", "docker desktop", "orbstack", "colima", "podman", "qemu-system-aarch64",
         "cursor", "windsurf", "antigravity ide", "agy", "zed", "sublime_text", "sublime text", "notepad++", "gh", "msbuild", "cl", "link", "clang", "clangd", "swift", "swift-frontend", "gcc", "go", "deno", "bun", "php", "ruby", "perl", "postgres", "pg_ctl", "mysqld", "redis-server", "mongod", "sqlservr", "nginx",
         "httpd", "vbcscompiler", "servicehub.host.dotnet.x64", "ollama", "codex", "electron", "gitkraken", "postman", "insomnia", "pgadmin4", "dbeaver", "alacritty", "wezterm", "wezterm-gui", "nvim", "vim", "uv", "uvx", "pip", "npm", "pnpm", "yarn", "odoo-bin", "ngrok", "mcp-for-blender", "wsl-pro-service",
+        "code-oss", "codium", "vscodium", "emacs", "emacs-gtk", "kate", "geany", "gnome-builder", "kdevelop", "gnome-terminal-server", "gnome-terminal", "konsole", "xterm", "foot", "tilix", "terminator", "xfce4-terminal", "ptyxis", "kgx", "tmux", "screen", "dash", "ssh", "sshd",
+        "containerd", "containerd-shim-runc-v2", "runc", "conmon", "buildkitd", "kubelet", "k3s", "qemu-system-x86_64", "qemu-kvm", "virt-manager", "libvirtd", "virtqemud", "virtualboxvm", "virtualbox", "vboxsvc", "vmware", "vmware-vmx", "gnome-boxes",
+        "cc1", "cc1plus", "g++", "ld", "lld", "make", "cmake", "ninja", "gdb", "lldb", "mariadbd", "apache2", "php-fpm", "memcached", "jupyter-lab", "jupyter-notebook", "idea", "pycharm", "clion", "webstorm", "goland", "rustrover", "rider", "phpstorm", "datagrip", "studio", "jetbrains-toolbox",
+        "lapce", "helix", "hx", "nano", "meld", "lazygit", "distrobox", "toolbox",
     ];
     const CHAT: &[&str] = &[
         "discord", "slack", "teams", "ms-teams", "msteams", "microsoft teams", "telegram", "whatsapp", "whatsapp.root", "signal", "skype", "zoom", "zoom.us", "thunderbird", "outlook", "olk", "microsoft outlook", "element", "viber", "wechat", "line", "messenger", "messages", "mail", "facetime", "hxoutlook", "mailspring",
         "chatgpt", "copilot", "copilotapp", "copilotapphost", "copilot-runtime", "lm studio", "perplexity", "gemini",
+        "telegram-desktop", "signal-desktop", "element-desktop", "teams-for-linux", "skypeforlinux", "thunderbird-bin", "betterbird", "evolution", "geary", "kmail", "claws-mail", "whatsapp-for-linux", "zapzap", "mattermost-desktop", "rocketchat-desktop", "fractal", "nheko", "neochat", "hexchat",
+        "konversation", "polari", "pidgin", "dino", "gajim", "mumble", "vesktop", "webcord", "legcord", "ferdium", "discordcanary", "discordptb",
     ];
     const MEDIA: &[&str] = &[
         "spotify", "vlc", "iina", "wmplayer", "mpc-hc64", "mpc-be64", "mpv", "itunes", "music", "applemusic", "apple music", "tv", "photos", "podcasts", "quicktime player", "musicbee", "foobar2000", "obs", "obs64", "obs studio", "steam", "steam_osx", "steamwebhelper", "steamservice", "epicgameslauncher", "epicwebhelper", "battle.net", "riotclientservices",
         "riotclientux", "leagueclient", "leagueclientux", "valorant", "gamebar", "gamebarftserver", "xboxpcapp", "xboxpcappft", "gamingservices", "video.ui", "microsoft.media.player", "netflix", "tidal", "deezer", "potplayermini64", "kmplayer",
         "audiodg", "origin", "eadesktop", "ubisoftconnect", "upc", "galaxyclient", "streamlabs obs", "twitch", "audacity", "winamp", "logic pro", "garageband",
+        "celluloid", "totem", "showtime", "rhythmbox", "audacious", "clementine", "strawberry", "elisa", "amberol", "lollypop", "gnome-music", "haruna", "smplayer", "kodi", "kodi.bin", "jellyfin", "plexmediaserver", "ffmpeg", "ffplay", "ghb", "stremio", "freetube", "cider", "mpd", "cmus",
+        "lutris", "heroic", "bottles", "gamescope", "gamemoded", "wine", "wine64", "wineserver", "wine-preloader", "wine64-preloader", "retroarch", "minecraft-launcher", "prismlauncher", "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio", "easyeffects", "pavucontrol",
     ];
     const OFFICE: &[&str] = &[
         "winword", "microsoft word", "excel", "microsoft excel", "powerpnt", "microsoft powerpoint", "onenote", "microsoft onenote", "msaccess", "mspub", "visio", "acrobat", "acrord32", "foxitpdfreader", "sumatrapdf", "notepad", "wordpad", "textedit", "pages", "numbers", "keynote", "preview", "notes", "reminders", "calendar", "books", "soffice", "soffice.bin",
         "onedrive", "dropbox", "googledrivefs", "google drive", "icloud drive", "notion", "obsidian", "evernote", "calculatorapp", "calculator", "mspaint", "snippingtool", "microsoft.notes", "todo", "officeclicktorun", "msoia", "sdxhelper", "filecoauth", "onenotem", "wps", "et", "wpp", "typora", "logseq", "anki", "calibre", "raycast", "alfred",
+        "libreoffice", "soffice", "evince", "okular", "papers", "atril", "xreader", "zathura", "gnome-calculator", "kcalc", "gnome-calendar", "gnome-contacts", "gnome-text-editor", "gedit", "kwrite", "mousepad", "xed", "pluma", "eog", "loupe", "gwenview", "ristretto", "shotwell", "gthumb",
+        "simple-scan", "xournalpp", "joplin", "zotero", "onlyoffice-desktopeditors", "desktopeditors", "abiword", "gnumeric", "nextcloud", "megasync", "insync", "syncthing", "rclone", "file-roller", "ark", "gnome-disks", "gparted", "baobab", "korganizer", "flameshot", "spectacle", "kolourpaint",
+        "foliate", "marktext", "ghostwriter",
     ];
     const CORE: &[&str] = &[
         "system", "registry", "memory compression", "memcompression", "explorer", "lsass", "services", "csrss", "wininit", "winlogon", "smss", "secure system", "lsaiso",
         "kernel_task", "launchd", "finder", "dock", "spotlight", "mds", "mds_stores", "loginwindow", "systemuiserver", "control center", "controlcenter", "notification center", "notificationcenter", "activity monitor", "system settings", "cfprefsd", "distnoted", "trustd", "securityd", "coreaudiod", "bluetoothd", "airportd", "configd", "powerd", "notifyd", "opendirectoryd", "fseventsd", "logd", "syslogd",
+        "systemd", "init", "openrc-init", "runit", "elogind", "gnome-session-binary", "gnome-session", "plasmashell", "ksmserver", "plasma_session", "startplasma-wayland", "startplasma-x11", "xfce4-session", "xfce4-panel", "xfdesktop", "mate-session", "mate-panel", "lxqt-session", "lxqt-panel",
+        "cinnamon-session", "cinnamon-session-binary", "budgie-panel", "nautilus", "dolphin", "thunar", "nemo", "nemo-desktop", "caja", "pcmanfm", "pcmanfm-qt", "gdm3", "gdm", "sddm", "lightdm", "greetd", "waybar", "polybar", "gnome-control-center", "systemsettings", "gnome-software",
+        "plasma-discover", "snap-store",
     ];
     const GRAPHICS: &[&str] = &[
         "dwm", "windowserver", "nvcontainer", "nvdisplay.container", "nvidia share", "nvidia overlay", "nvidia web helper", "nvsphelper64", "nvidia app", "amdrsserv", "radeonsoftware", "amdrssrcext", "atieclxx", "atiesrxx", "amdow", "amdfendrsr", "igfxem", "igfxcuiservice",
         "blender", "photoshop", "adobe photoshop", "illustrator", "adobe illustrator", "afterfx", "after effects", "adobe premiere pro", "premiere pro", "gimp-2.10", "gimp-3", "gimp", "krita", "figma", "sketch", "pixelmator pro", "affinity photo", "affinity designer", "paintdotnet", "unity", "unrealeditor", "resolve", "davinci resolve", "final cut pro", "motion", "compressor", "inkscape", "lightroom", "substance 3d painter", "houdini", "maya", "3dsmax",
         "clipstudiopaint", "aseprite", "godot",
+        "xorg", "x", "xwayland", "gnome-shell", "mutter", "mutter-x11-frames", "kwin_wayland", "kwin_x11", "cinnamon", "muffin", "xfwm4", "marco", "metacity", "openbox", "i3", "sway", "hyprland", "wayfire", "labwc", "river", "niri", "weston", "cosmic-comp", "picom", "compton", "compiz",
+        "bspwm", "awesome", "dwm", "qtile", "xmonad", "budgie-wm", "gala", "enlightenment", "icewm", "fluxbox", "nvidia-settings", "darktable", "rawtherapee", "kdenlive", "shotcut", "openshot", "pitivi", "freecad", "librecad", "openscad", "kicad", "digikam", "scribus", "godot4",
     ];
     let has = |list: &[&str]| list.contains(&n);
     if n == "svchost" {
@@ -179,6 +203,35 @@ pub fn friendly(n: &str) -> Option<Name> {
         "com.apple.webkit.webcontent" | "com.apple.webkit.networking" | "com.apple.webkit.gpu" => both("Safari (WebKit)"),
         "steam_osx" => both("Steam"),
         "zoom.us" => both("Zoom"),
+        "firefox-esr" | "firefox-bin" => both("Firefox"),
+        "chromium" | "chromium-browser" => both("Chromium"),
+        "google-chrome" => both("Google Chrome"),
+        "brave-browser" => both("Brave"),
+        "vivaldi-bin" => both("Vivaldi"),
+        "microsoft-edge" => both("Microsoft Edge"),
+        "thunderbird-bin" => both("Thunderbird"),
+        "telegram-desktop" => both("Telegram"),
+        "signal-desktop" => both("Signal"),
+        "element-desktop" => both("Element"),
+        "code-oss" => both("Code - OSS"),
+        "codium" | "vscodium" => both("VSCodium"),
+        "soffice.bin" | "soffice" | "libreoffice" => both("LibreOffice"),
+        "gnome-shell" => both("GNOME Shell"),
+        "plasmashell" => both("KDE Plasma"),
+        "kwin_wayland" | "kwin_x11" => both("KWin"),
+        "xorg" | "x" => both("X.Org"),
+        "xwayland" => both("Xwayland"),
+        "nautilus" => both("GNOME Files"),
+        "gnome-terminal-server" | "gnome-terminal" => both("GNOME Terminal"),
+        "gnome-control-center" => both("GNOME Settings"),
+        "gnome-software" => both("GNOME Software"),
+        "gnome-system-monitor" => both("GNOME System Monitor"),
+        "pipewire" | "pipewire-pulse" => both("PipeWire"),
+        "wireplumber" => both("WirePlumber"),
+        "pulseaudio" => both("PulseAudio"),
+        "virtualboxvm" | "virtualbox" => both("VirtualBox"),
+        "qemu-system-x86_64" | "qemu-kvm" => both("QEMU"),
+        "obs" => both("OBS Studio"),
         _ => None,
     }
 }
@@ -190,7 +243,7 @@ pub fn stem(name: &str) -> String {
 }
 
 /// svchost komut satırından hizmetin adını çıkarır: `-s Hizmet`, yoksa `-k grup`.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(any(target_os = "macos", target_os = "linux")), test))]
 fn service_from_cmd(cmd: &[OsString]) -> String {
     let args: Vec<String> = cmd.iter().map(|a| a.to_string_lossy().to_string()).collect();
     for flag in ["-s", "-k"] {
@@ -232,8 +285,13 @@ pub struct Sampler {
     /// Sonradan açılanlar: küçük de olsalar kendi balıklarını alırlar.
     promoted: HashSet<String>,
     /// Windows'un süreç listesinin okunduğu arabellek; ölçümler arasında saklanır.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(any(target_os = "macos", target_os = "linux"), allow(dead_code))]
     list_buf: Vec<u64>,
+    /// Linux: süreçleri ve bağlantıların sahiplerini `/proc`'tan okuyan yardımcılar.
+    #[cfg(target_os = "linux")]
+    reader: super::linux::procfs::Reader,
+    #[cfg(target_os = "linux")]
+    sockets: super::linux::procfs::Sockets,
     #[cfg(target_os = "macos")]
     mac_cache: HashMap<u32, MacProc>,
     #[cfg(target_os = "macos")]
@@ -358,18 +416,18 @@ fn resolve_mac_name(pid: u32) -> String {
     raw
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn process_name(p: &sysinfo::Process) -> String {
     p.name().to_string_lossy().to_string()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn process_memory(pid: u32, fallback: u64, private: &HashMap<u32, u64>) -> u64 {
     private.get(&pid).copied().unwrap_or(fallback)
 }
 
 /// Windows dışında bu ölçü okunmaz: çalışma kümesinin tamamı kullanılır.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn private_working_sets(_buf: &mut Vec<u64>) -> HashMap<u32, u64> {
     HashMap::new()
 }
@@ -394,6 +452,10 @@ impl Sampler {
             mac_stats: vec![super::macos_ffi::PaProcStat::default(); 2048],
             #[cfg(target_os = "macos")]
             prev_sample_t: None,
+            #[cfg(target_os = "linux")]
+            reader: Default::default(),
+            #[cfg(target_os = "linux")]
+            sockets: Default::default(),
         }
     }
 
@@ -414,7 +476,15 @@ impl Sampler {
         }
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    fn connections(&mut self) -> Vec<(u32, u16, u64)> {
+        match &self.geo {
+            Some(geo) => super::net::connections(geo, &mut self.sockets).into_iter().map(|c| (c.pid, c.code, c.key)).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     fn connections(&self) -> Vec<(u32, u16, u64)> {
         Vec::new()
     }
@@ -513,7 +583,24 @@ impl Sampler {
             self.mac_cache.retain(|pid, _| alive.contains(pid));
         }
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        for p in self.reader.sample(self.cores) {
+            if p.name.is_empty() {
+                continue;
+            }
+            proc_count += 1;
+            let mem_mb = p.mem as f32 / 1048576.0;
+            // Arka plan hizmetleri Windows'taki hizmet barındırıcılarının karşılığıdır: tanınmayan
+            // ve küçük olanların her biri sürüde bir balıktır, kendi adıyla.
+            if p.service && mem_mb < SERVICE_SOLO_MB && categorize(&stem(&p.name)) == Category::Other {
+                let (conns, countries, fresh) = net_of(&[p.pid]);
+                school.push(ProcEntry { key: format!("{}#{}", p.name, p.pid), name: p.name, detail: String::new(), category: Category::SystemHost, school: true, mem_mb, cpu: p.cpu, procs: 1, pid: p.pid, conns, countries, fresh });
+                continue;
+            }
+            record_group(&mut groups, p.pid, p.name, p.mem, p.cpu);
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet);
             self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
@@ -645,6 +732,21 @@ mod tests {
         assert_eq!(categorize("windowserver"), Category::Graphics);
         assert_eq!(categorize("finder"), Category::Core);
         assert_eq!(categorize("messages"), Category::Chat);
+        // Linux'ta adlar uzantısızdır; büyük harfliler küçültülerek aranır.
+        assert_eq!(categorize(&stem("firefox-esr")), Category::Browser);
+        assert_eq!(categorize(&stem("Xorg")), Category::Graphics);
+        assert_eq!(categorize(&stem("gnome-shell")), Category::Graphics);
+        assert_eq!(categorize(&stem("systemd")), Category::Core);
+        assert_eq!(categorize(&stem("nautilus")), Category::Core);
+        assert_eq!(categorize(&stem("soffice.bin")), Category::Office);
+        assert_eq!(categorize(&stem("pipewire")), Category::Media);
+        assert_eq!(categorize(&stem("telegram-desktop")), Category::Chat);
+        assert_eq!(categorize(&stem("clamd")), Category::Security);
+        // Arka plan hizmetleri tabloda yer almaz: tanınmadıkları için sürüye katılırlar.
+        assert_eq!(categorize(&stem("NetworkManager")), Category::Other);
+        assert_eq!(categorize(&stem("systemd-journald")), Category::Other);
+        assert_eq!(friendly("gnome-shell").map(|n| n.get(Lang::En)), Some("GNOME Shell"));
+        assert_eq!(friendly("soffice.bin").map(|n| n.get(Lang::Tr)), Some("LibreOffice"));
     }
 
     #[cfg(target_os = "macos")]

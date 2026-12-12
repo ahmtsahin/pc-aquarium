@@ -3,13 +3,21 @@
 //! Duvar kâğıdı modunda pencere klavye ve fare almaz; ayarlara ve çıkışa buradan ulaşılır.
 //! Simge kendi iş parçacığında, gizli bir pencereyle çalışır.
 
-use crate::lang::{self, Lang, Msg};
+use crate::lang;
+#[cfg(any(windows, target_os = "macos", test))]
+use crate::lang::Lang;
+#[cfg(any(windows, target_os = "macos"))]
+use crate::lang::Msg;
+#[cfg(any(windows, target_os = "macos"))]
+use crate::sys::screens;
+use crate::sys::screens::Choice;
 #[cfg(windows)]
 use crate::sys::screens::Screen;
-use crate::sys::screens::{self, Choice};
 #[cfg(windows)]
 use std::ptr::{null, null_mut};
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::Arc;
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -50,9 +58,9 @@ pub const F_LANG_SHIFT: u32 = 16;
 pub const F_SCREEN_SHIFT: u32 = 8;
 
 /// Ekran alt menüsündeki öğelerin numaraları bundan sonra başlar.
-const SCREEN_ID: u32 = 100;
+pub(crate) const SCREEN_ID: u32 = 100;
 /// Dil alt menüsündeki öğeler: bu numara "Windows'un dili", sonrakiler diller.
-const LANG_ID: u32 = 200;
+pub(crate) const LANG_ID: u32 = 200;
 
 #[cfg(windows)]
 const WM_TRAY: u32 = WM_APP + 1;
@@ -119,7 +127,7 @@ unsafe fn build_menu(flags: u32, lang: Lang, screens: &[Screen]) -> HMENU {
 }
 
 /// Seçilen menü öğesinin numarasından komuta. `screen_count`, menü kurulurken bağlı olan ekran sayısıdır.
-fn command_for(id: i32, screen_count: u32) -> Option<TrayCmd> {
+pub(crate) fn command_for(id: i32, screen_count: u32) -> Option<TrayCmd> {
     match id {
         1 => Some(TrayCmd::ToggleWallpaper),
         2 => Some(TrayCmd::Fullscreen),
@@ -391,6 +399,10 @@ impl Drop for Tray {
         }
     }
 }
+
+/// Linux'ta simge D-Bus üstünden yayımlanır (bkz. `linux::tray`).
+#[cfg(target_os = "linux")]
+pub use super::linux::tray::Tray;
 
 #[cfg(test)]
 mod tests {

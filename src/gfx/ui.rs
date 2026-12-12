@@ -1,7 +1,8 @@
 //! Arayüz katmanı: yazı, yuvarlak köşeli paneller ve bayrak simgeleri.
 //!
 //! `Painter` işlemci tarafında çizim listesini ve harf atlasını hazırlar; `UiGpu` bunları
-//! ekran kartına yükleyip çizer. Yazı tipi Windows'un kendi yazı tiplerinden okunur.
+//! ekran kartına yükleyip çizer. Yazı tipi Windows'un kendi yazı tiplerinden okunur; Linux'ta
+//! sistemin yazı tipi kataloğuna (fontconfig) sorulur.
 
 use super::*;
 use crate::util::srgb_to_linear;
@@ -61,17 +62,29 @@ const BOLD_FONTS: [(&str, u32); 4] = [
     ("/System/Library/Fonts/LucidaGrande.ttc", 1),
 ];
 
+// Linux'ta önce yazı tipi kataloğuna sorulur (bkz. `load_regular`); bunlar, katalog yanıt vermezse
+// bakılan bilinen yerlerdir (sırasıyla Debian/Ubuntu, Fedora, Arch, openSUSE).
 #[cfg(not(any(windows, target_os = "macos")))]
-const REGULAR_FONTS: [(&str, u32); 3] = [
+const REGULAR_FONTS: [(&str, u32); 8] = [
+    ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
     ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
+    ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", 0),
+    ("/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf", 0),
+    ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/TTF/DejaVuSans.ttf", 0),
+    ("/usr/share/fonts/truetype/DejaVuSans.ttf", 0),
 ];
 #[cfg(not(any(windows, target_os = "macos")))]
-const BOLD_FONTS: [(&str, u32); 3] = [
+const BOLD_FONTS: [(&str, u32); 8] = [
+    ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
     ("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", 0),
+    ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf", 0),
+    ("/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf", 0),
+    ("/usr/share/fonts/noto/NotoSans-Bold.ttf", 0),
     ("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", 0),
+    ("/usr/share/fonts/truetype/DejaVuSans-Bold.ttf", 0),
 ];
 /// Bu kadar kare boyunca yeni harf gerekmezse yazı tipleri bellekten atılır.
 const FONT_IDLE_FRAMES: u32 = 900;
@@ -128,9 +141,37 @@ pub fn load_font(specs: &[(&str, u32)]) -> Option<fontdue::Font> {
     None
 }
 
+/// Linux: sistemin genel amaçlı yazı tipi (bkz. `sys::linux::system_font`).
+#[cfg(target_os = "linux")]
+fn load_system(bold: bool) -> Option<fontdue::Font> {
+    let (path, collection_index) = crate::sys::linux::system_font(bold)?;
+    let bytes = std::fs::read(path).ok()?;
+    fontdue::Font::from_bytes(bytes, fontdue::FontSettings { collection_index, ..fontdue::FontSettings::default() }).ok()
+}
+
+/// Arayüzün olağan yazı tipi.
+fn load_regular() -> Option<fontdue::Font> {
+    #[cfg(target_os = "linux")]
+    if let Some(font) = load_system(false) {
+        return Some(font);
+    }
+    load_font(&REGULAR_FONTS)
+}
+
+/// Arayüzün kalın yazı tipi; yoksa `None` (kalın yerine de olağanı kullanılır).
+fn load_bold() -> Option<fontdue::Font> {
+    // Linux'ta olağan yazı tipi katalogdan geldiyse kalını da oradan gelir: iki ayrı ailenin
+    // harfleri yan yana durmasın.
+    #[cfg(target_os = "linux")]
+    if crate::sys::linux::system_font(false).is_some() {
+        return load_system(true);
+    }
+    load_font(&BOLD_FONTS)
+}
+
 /// Loads the bold font (or regular fallback) used for flag badges.
 pub fn load_badge_font() -> Option<fontdue::Font> {
-    load_font(&BOLD_FONTS).or_else(|| load_font(&REGULAR_FONTS))
+    load_bold().or_else(load_regular)
 }
 
 impl Default for Painter {
@@ -141,7 +182,7 @@ impl Default for Painter {
 
 impl Painter {
     pub fn new() -> Painter {
-        let regular = load_font(&REGULAR_FONTS);
+        let regular = load_regular();
         Painter {
             available: regular.is_some(),
             regular,
@@ -219,8 +260,8 @@ impl Painter {
                     let (tx, rx) = std::sync::mpsc::channel::<Loaded>();
                     let with_bold = self.wants_bold && self.bold.is_none() && !self.no_bold;
                     let spawned = std::thread::Builder::new().name("fonts".into()).spawn(move || {
-                        let regular = if need_regular { load_font(&REGULAR_FONTS) } else { None };
-                        let bold = if with_bold { load_font(&BOLD_FONTS) } else { None };
+                        let regular = if need_regular { load_regular() } else { None };
+                        let bold = if with_bold { load_bold() } else { None };
                         let _ = tx.send((regular, bold, with_bold));
                     });
                     if spawned.is_ok() {
@@ -235,10 +276,10 @@ impl Painter {
                 }
             }
             if need_regular {
-                self.regular = load_font(&REGULAR_FONTS);
+                self.regular = load_regular();
             }
             if need_bold {
-                self.bold = load_font(&BOLD_FONTS);
+                self.bold = load_bold();
                 self.no_bold = self.bold.is_none();
             }
         }

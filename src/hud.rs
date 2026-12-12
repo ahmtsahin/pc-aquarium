@@ -74,7 +74,8 @@ pub fn programs_for(snap: &Snapshot, code: u16) -> Vec<(String, u32)> {
     for e in &snap.entries {
         let Some((_, n)) = e.countries.iter().find(|c| c.0 == code) else { continue };
         // Hizmet barındırıcıları hizmetin adıyla anılır; adı bilinmeyenler tek satırda toplanır.
-        let name = if e.category == Category::SystemHost {
+        // (Linux'ta sürüdeki arka plan hizmetleri zaten kendi adlarını taşır.)
+        let name = if e.category == Category::SystemHost && crate::sys::procs::stem(&e.name) == "svchost" {
             if e.detail.is_empty() {
                 "svchost".to_string()
             } else {
@@ -126,6 +127,8 @@ pub struct View<'a> {
     pub tod: &'a str,
     pub demo: bool,
     pub wallpaper: bool,
+    /// Duvar kâğıdı modunda denetim klavyede mi (tepsi simgesi gösterilemeyen Linux masaüstleri)?
+    pub keys: bool,
 }
 
 const WHITE: u32 = 0xF2FAFF;
@@ -696,7 +699,11 @@ impl Hud {
         }
         let s = v.scale;
         let alpha = (self.help / 1.2).min(1.0);
-        let text = self.t(if v.wallpaper { Msg::HelpWallpaper } else { Msg::HelpWindow });
+        let text = self.t(match (v.wallpaper, v.keys) {
+            (true, true) => Msg::HelpWallpaperKeys,
+            (true, false) => Msg::HelpWallpaper,
+            _ => Msg::HelpWindow,
+        });
         let mut px = 12.5 * s;
         let mut w = p.measure(px, false, text);
         let room = v.area[2] - v.area[0];

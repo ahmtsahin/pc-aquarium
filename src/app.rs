@@ -88,6 +88,8 @@ pub struct Core {
     pub cursor: Option<(f32, f32)>,
     pub ui_scale: f32,
     pub wallpaper: bool,
+    /// Duvar kâğıdı modunda yardım satırı klavye kısayollarını anlatsın (bkz. `hud::View::keys`).
+    pub wallpaper_keys: bool,
     /// Yazıların yerleşeceği alan (pencere içi piksel: sol, üst, genişlik, yükseklik); `None` ise
     /// pencerenin tamamı. Birden çok ekrana yayılmış duvar kâğıdında ana ekrandır.
     pub hud_area: Option<(i32, i32, i32, i32)>,
@@ -144,6 +146,7 @@ impl Core {
             cursor: None,
             ui_scale: opts.ui_scale.unwrap_or(1.0),
             wallpaper: false,
+            wallpaper_keys: false,
             hud_area: None,
             frozen: false,
             render_scale,
@@ -393,6 +396,7 @@ impl Core {
             tod: self.tod_name(),
             demo: matches!(self.source, Source::Demo { .. }),
             wallpaper: self.wallpaper,
+            keys: self.wallpaper_keys,
         };
         self.hud.draw(&mut self.painter, &mut self.flags, &view);
         for (cell, px) in self.flags.pending.drain(..) {

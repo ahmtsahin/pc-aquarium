@@ -5,7 +5,10 @@
 //! düzgün hareket (süzülen bir balina) takılıyormuş gibi görünür. Bunun yerine yenilemeler
 //! sayılır: her kare tam olarak aynı sayıda yenileme boyunca gösterilir.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(any(windows, target_os = "macos"))]
+use std::sync::atomic::AtomicBool;
+#[cfg(any(windows, target_os = "macos", test))]
+use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(any(windows, test))]
 use std::sync::Arc;
 #[cfg(windows)]
@@ -29,6 +32,13 @@ pub fn qpc() -> i64 {
     unsafe { super::macos_ffi::pa_qpc_ns() }
 }
 
+/// Linux: uygulamanın açılışından beri geçen süre, nanosaniye.
+#[cfg(target_os = "linux")]
+pub fn qpc() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as i64
+}
+
 /// Sayacın bir saniyedeki adım sayısı.
 #[cfg(windows)]
 pub fn qpc_frequency() -> i64 {
@@ -37,11 +47,12 @@ pub fn qpc_frequency() -> i64 {
     v.max(1)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn qpc_frequency() -> i64 {
     1_000_000_000
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub struct Timing {
     /// Bileştiricinin bildirdiği son yenileme anı (sayaç adımı).
     pub vblank: i64,
@@ -79,6 +90,13 @@ pub fn timing() -> Option<Timing> {
     let last = LAST_VBLANK_NS.load(Ordering::Relaxed);
     let vblank = if last > 0 { last } else { qpc() };
     Some(Timing { vblank, period, hz: hz as f32 })
+}
+
+/// Linux'ta bileştiricilerin (X11 ve Wayland'in her biri ayrı) yenileme anlarını bildiren ortak
+/// bir arayüzü yoktur: zamanlama bilinmez ve kare sınırı zamanlayıcıyla tutulur.
+#[cfg(target_os = "linux")]
+pub fn timing() -> Option<Timing> {
+    None
 }
 
 /// Saniyedeki kare sınırı için kaç yenilemede bir kare çizileceği (60 Hz ekranda 30 kare → 2).
@@ -331,6 +349,31 @@ impl Drop for Ticker {
             drop(Box::from_raw(self.ctx));
         }
     }
+}
+
+/// Linux'ta yenileme sayacı yoktur (bkz. `timing`): `spawn` hep `None` döner ve olay döngüsü
+/// kareleri zamanlayıcıyla başlatır.
+#[cfg(target_os = "linux")]
+pub struct Ticker;
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+impl Ticker {
+    pub fn spawn(_wake: impl Fn() + Send + 'static) -> Option<Ticker> {
+        None
+    }
+
+    pub fn set_step(&self, _step: u32) {}
+
+    pub fn hz(&self) -> Option<f32> {
+        None
+    }
+
+    pub fn healthy(&self) -> bool {
+        false
+    }
+
+    pub fn ack(&self) {}
 }
 
 #[cfg(test)]

@@ -54,7 +54,7 @@ use sys::settings::{self, Settings};
 use sys::tray::{Tray, TrayCmd, F_AUTOSTART, F_DEMO, F_LANG_SHIFT, F_PANEL, F_SCREEN_SHIFT, F_WALLPAPER};
 use sys::wallpaper::{self, Strategy};
 use winit::application::ApplicationHandler;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use winit::dpi::PhysicalPosition;
 use winit::dpi::{LogicalSize, PhysicalSize};
 #[cfg(target_os = "macos")]
@@ -64,12 +64,16 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "macos")]
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS, MonitorHandleExtMacOS, WindowAttributesExtMacOS};
+#[cfg(target_os = "linux")]
+use winit::platform::wayland::WindowAttributesExtWayland;
 #[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
+#[cfg(target_os = "linux")]
+use winit::platform::x11::{ActiveEventLoopExtX11, EventLoopBuilderExtX11, WindowAttributesExtX11, WindowType};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Fullscreen, Icon, Window, WindowId};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 const USAGE_TR: &str = "PC Aquarium — bilgisayarının akvaryumu
 
 Kullanım: pc-aquarium [seçenekler]
@@ -92,7 +96,7 @@ Tuşlar: L etiketler, H panel, T gün/gece, D demo, W duvar kâğıdı, F11 tam 
         M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür
         (duvar kâğıdında sağ tık Windows'un menüsünü açar; orada orta tık ürkütür).";
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 const USAGE_EN: &str = "PC Aquarium — your computer's fish tank
 
 Usage: pc-aquarium [options]
@@ -160,6 +164,52 @@ Usage: pc-aquarium [options]
 Keys: L labels, H panel, T time of day, D demo, W wallpaper, F / F11 fullscreen,
       M screen, S save image, G language, Esc quit. Left click feeds, right click startles
       (as a wallpaper the right click opens the desktop menu; there middle or Option+click startles).";
+
+#[cfg(target_os = "linux")]
+const USAGE_TR: &str = "PC Aquarium — bilgisayarının akvaryumu
+
+Kullanım: pc-aquarium [seçenekler]
+
+  --wallpaper        Masaüstünde, pencerelerin arkasında canlı duvar kâğıdı olarak aç
+  --fullscreen       Tam ekran aç
+  --monitor N        Kullanılacak ekran (1 ana ekran, 2, ...); verilmezse menüde seçilen
+  --span             Bütün ekranlara yay: tek geniş akvaryum
+  --demo             Gerçek programlar yerine örnek veriyle çalış
+  --labels KİP       Balık adları: big (büyükler), all (hepsi), off (kapalı)
+  --no-panel         Sistem özeti panelini gizle
+  --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
+  --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
+  --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
+  --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse sistemin dili)
+  --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
+  /s                 Ekran koruyucu kipinde aç
+
+Tuşlar: L etiketler, H panel, T gün/gece, D demo, W duvar kâğıdı, F / F11 tam ekran,
+        M ekran, S görüntü kaydet, G dil, Esc çıkış. Sol tık yem atar, sağ tık ürkütür
+        (duvar kâğıdında ayarlar ve çıkış, sistem tepsisindeki balık simgesindedir).";
+
+#[cfg(target_os = "linux")]
+const USAGE_EN: &str = "PC Aquarium — your computer's fish tank
+
+Usage: pc-aquarium [options]
+
+  --wallpaper        Run as a live wallpaper on the desktop, behind your windows
+  --fullscreen       Open fullscreen
+  --monitor N        Screen to use (1 is the main one, 2, ...); the menu choice by default
+  --span             Stretch across all screens: one wide aquarium
+  --demo             Use sample data instead of your real programs
+  --labels MODE      Fish names: big (largest only), all, off
+  --no-panel         Hide the system summary panel
+  --hour HOUR        Fix the time of day (0-24); the system clock by default
+  --fps N            Limit frames per second (30 by default as wallpaper)
+  --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
+  --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (the system's by default)
+  --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
+  /s                 Run in screensaver mode
+
+Keys: L labels, H panel, T time of day, D demo, W wallpaper, F / F11 fullscreen,
+      M screen, S save image, G language, Esc quit. Left click feeds, right click startles
+      (as a wallpaper, settings and exit are in the fish icon in the system tray).";
 
 /// Yardım metni, geçerli dilde.
 fn usage() -> &'static str {
@@ -389,6 +439,13 @@ fn parse_args() -> Result<Option<Cli>, String> {
             "--wallpaper-strategy" => {
                 cli.strategy = match value("--wallpaper-strategy")?.to_lowercase().as_str() {
                     "progman" => Some(Strategy::Progman),
+                    // Linux: masaüstü katmanında öteki pencerelerin üstü ya da altı, ya da en alt.
+                    #[cfg(target_os = "linux")]
+                    "above" => Some(Strategy::Above),
+                    #[cfg(target_os = "linux")]
+                    "below" => Some(Strategy::Below),
+                    #[cfg(target_os = "linux")]
+                    "bottom" => Some(Strategy::Bottom),
                     _ => Some(Strategy::WorkerW),
                 }
             }
@@ -462,7 +519,9 @@ fn message_box(text: &str, error: bool) {
             }
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    sys::linux::message_box(text, error);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = (text, error);
 }
 
@@ -898,14 +957,35 @@ struct App {
     slow_frames: Vec<(f32, [f32; 5])>,
     reported: bool,
     failed: Option<String>,
+    /// Linux: imlecin yeri en son yoklamayla mı belirlendi (bkz. `poll_desktop_input`)?
+    #[cfg(target_os = "linux")]
+    polled_cursor: bool,
+    /// Linux: ekranların ve tepsinin en son gözden geçirildiği an (bkz. `look_around`).
+    #[cfg(target_os = "linux")]
+    looked_t: Instant,
 }
 
 fn window_handle_of(window: &Window) -> Result<isize, String> {
     match window.window_handle().map_err(|e| e.to_string())?.as_raw() {
         RawWindowHandle::Win32(h) => Ok(h.hwnd.get()),
         RawWindowHandle::AppKit(h) => Ok(h.ns_view.as_ptr() as isize),
+        // X11: pencerenin numarası. Wayland'de pencere tanıtıcısına gerek duyulmaz.
+        RawWindowHandle::Xlib(h) => Ok(h.window as isize),
+        RawWindowHandle::Xcb(h) => Ok(h.window.get() as isize),
+        RawWindowHandle::Wayland(_) => Ok(0),
         _ => Err(sys::tr("Pencere tanıtıcısı alınamadı.", "Could not get the window handle.").to_string()),
     }
+}
+
+/// Uygulamayı yeniden başlatmak için komut satırı: verilenle aynı, yalnızca kip seçeneği `mode`'a göre.
+fn relaunch_args(mode: Mode) -> Vec<String> {
+    let mut args: Vec<String> = std::env::args().skip(1).filter(|a| !matches!(a.to_lowercase().as_str(), "--wallpaper" | "-w" | "--fullscreen" | "-f" | "--window" | "--selftest-device-lost")).collect();
+    match mode {
+        Mode::Wallpaper => args.push("--wallpaper".to_string()),
+        Mode::Fullscreen => args.push("--fullscreen".to_string()),
+        Mode::Window | Mode::Saver => {}
+    }
+    args
 }
 
 fn pictures_path() -> std::path::PathBuf {
@@ -915,7 +995,11 @@ fn pictures_path() -> std::path::PathBuf {
     let home = std::env::var_os("USERPROFILE");
     #[cfg(not(windows))]
     let home = std::env::var_os("HOME");
-    let dir = home.map(|p| std::path::PathBuf::from(p).join("Pictures").join("PC Aquarium")).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let pictures = home.map(|p| std::path::PathBuf::from(p).join("Pictures"));
+    // Linux'ta Resimler klasörünün adı masaüstünün diline göre değişir.
+    #[cfg(target_os = "linux")]
+    let pictures = sys::linux::pictures_dir().or(pictures);
+    let dir = pictures.map(|p| p.join("PC Aquarium")).unwrap_or_else(|| std::path::PathBuf::from("."));
     let _ = std::fs::create_dir_all(&dir);
     dir.join(name)
 }
@@ -966,6 +1050,11 @@ impl App {
             slow_frames: Vec::new(),
             reported: false,
             failed: None,
+            #[cfg(target_os = "linux")]
+            polled_cursor: false,
+            // İlk bakış açılıştan yarım saniye sonra yapılır.
+            #[cfg(target_os = "linux")]
+            looked_t: now.checked_sub(Duration::from_millis(1500)).unwrap_or(now),
         }
     }
 
@@ -977,6 +1066,17 @@ impl App {
             // Süreli sınama çalıştırması: kullanıcının üzerinde çalıştığı pencereden odağı alma.
             attrs = attrs.with_active(false);
         }
+        // Linux: pencerenin uygulama kimliği. Masaüstü, pencereyi başlatıcısıyla (adı ve simgesiyle)
+        // bununla eşleştirir.
+        #[cfg(target_os = "linux")]
+        {
+            attrs = WindowAttributesExtX11::with_name(attrs, "pc-aquarium", "pc-aquarium");
+            attrs = WindowAttributesExtWayland::with_name(attrs, "pc-aquarium", "pc-aquarium");
+            self.report_screens(el);
+        }
+        // Duvar kâğıdının yerleşimi (Linux'ta pencere açılmadan önce belirlenir).
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut strategy = self.cli.strategy;
         let mut rect = (0, 0, 0, 0);
         let mut parts: Vec<(i32, i32, i32, i32)> = Vec::new();
         let mut hud_area: Option<(i32, i32, i32, i32)> = None;
@@ -1009,6 +1109,23 @@ impl App {
                         .with_position(LogicalPosition::new(rect.0 as f64, rect.1 as f64))
                         .with_inner_size(LogicalSize::new(rect.2.max(1) as f64, rect.3.max(1) as f64));
                 }
+                #[cfg(target_os = "linux")]
+                {
+                    let placement = wallpaper::plan(strategy)?;
+                    // Duvar kâğıdı bir X11 masaüstü penceresidir: olay döngüsü Wayland'e bağlıyken açılamaz.
+                    if !el.is_x11() {
+                        return Err(sys::tr("Duvar kâğıdı modu için uygulamayı --wallpaper ile başlatın.", "For wallpaper mode, start the app with --wallpaper.").to_string());
+                    }
+                    strategy = Some(placement);
+                    attrs = attrs
+                        .with_decorations(false)
+                        .with_visible(false)
+                        .with_active(false)
+                        .with_position(PhysicalPosition::new(rect.0, rect.1))
+                        .with_inner_size(PhysicalSize::new(rect.2.max(1) as u32, rect.3.max(1) as u32))
+                        .with_x11_window_type(vec![WindowType::Desktop])
+                        .with_override_redirect(placement == Strategy::Bottom);
+                }
             }
         }
         #[cfg(target_os = "macos")]
@@ -1026,7 +1143,13 @@ impl App {
                     self.before = wallpaper::capture_region(root as isize, rect).map(|c| (root as isize, rect, c.2));
                 }
             }
-            let at = wallpaper::attach(handle, rect, self.cli.strategy)?;
+            let at = wallpaper::attach(handle, rect, strategy)?;
+            // Linux: hazırlanan pencere görünür yapılır, sonra masaüstündeki yerine ve sırasına konur.
+            #[cfg(target_os = "linux")]
+            {
+                window.set_visible(true);
+                wallpaper::settle(handle);
+            }
             note!("duvar kâğıdı: {:?} yerleşimi{} | {}", "wallpaper: {:?} placement{} | {}", at.strategy, if at.nested { sys::tr(" (iç içe masaüstü düzeni)", " (nested desktop layout)") } else { "" }, wallpaper::describe(handle));
         }
         if mode == Mode::Saver {
@@ -1034,9 +1157,9 @@ impl App {
         }
         let surface = self.instance.create_surface(window.clone()).map_err(|e| text2!("Çizim yüzeyi oluşturulamadı: {}", "Could not create the drawing surface: {}", e))?;
         let size = window.inner_size();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let (w, h) = if mode == Mode::Wallpaper { (rect.2.max(1) as u32, rect.3.max(1) as u32) } else { (size.width.max(1), size.height.max(1)) };
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let (w, h) = (size.width.max(1), size.height.max(1));
         #[cfg(target_os = "macos")]
         {
@@ -1087,6 +1210,68 @@ impl App {
         self.covered = mode == Mode::Wallpaper && wallpaper::desktop_covered(handle, &self.win.as_ref().unwrap().parts);
         self.sync_flags();
         Ok(())
+    }
+
+    /// Linux: olay döngüsünün gördüğü ekranlar bildirilir (X11 ekranı olmayan oturumlarda ekran
+    /// listesi buradan gelir).
+    #[cfg(target_os = "linux")]
+    fn report_screens(&self, el: &ActiveEventLoop) {
+        let primary = el.primary_monitor();
+        let screens = el
+            .available_monitors()
+            .map(|m| {
+                let (at, size) = (m.position(), m.size());
+                sys::screens::Screen { x: at.x, y: at.y, w: size.width as i32, h: size.height as i32, primary: primary.as_ref() == Some(&m) }
+            })
+            .filter(|s| s.w > 0 && s.h > 0)
+            .collect();
+        sys::screens::report(screens);
+    }
+
+    /// Linux: iki saniyede bir ekranlara ve tepsiye bakılır. Ekran düzeninin değiştiğini herkese
+    /// bildiren ortak bir olay yoktur (Windows'ta simgenin penceresi bildirir); düzen yoklanır.
+    #[cfg(target_os = "linux")]
+    fn look_around(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
+        if now.duration_since(self.looked_t) < Duration::from_secs(2) {
+            return;
+        }
+        self.looked_t = now;
+        self.report_screens(el);
+        if self.mode == Mode::Wallpaper {
+            self.command(el, TrayCmd::DisplaysChanged);
+            // Simgeyi gösteren bir tepsi yoksa denetim klavyededir; yardım satırı da onu anlatır.
+            let keys = !self.tray.as_ref().is_some_and(|t| t.hosted());
+            if let Some(core) = &mut self.core {
+                core.wallpaper_keys = keys;
+            }
+        }
+    }
+
+    /// Linux: olay döngüsü, açılışta bağlandığı pencere sistemini (X11 ya da Wayland) sonradan
+    /// değiştiremez. Duvar kâğıdı X11 ister; pencere ise Wayland oturumunda Wayland'de açılmalıdır.
+    /// Kip değişimi öteki pencere sistemini gerektiriyorsa uygulama yeni kipte yeniden başlatılır
+    /// ve `true` döner (şimdiki süreci çağıran kapatır).
+    #[cfg(target_os = "linux")]
+    fn respawn_for(&self, el: &ActiveEventLoop, mode: Mode) -> bool {
+        // Tanılama çalıştırmaları (süreli, öz sınama) yeniden başlatılmaz.
+        if self.cli.exit_after.is_some() || self.cli.selftest || mode == self.mode {
+            return false;
+        }
+        let wayland_session = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let needed = match (mode == Mode::Wallpaper, el.is_x11()) {
+            (true, false) => sys::linux::x11::available(),
+            (false, true) => self.mode == Mode::Wallpaper && wayland_session,
+            _ => false,
+        };
+        let Some(exe) = std::env::current_exe().ok().filter(|_| needed) else { return false };
+        let mut args = relaunch_args(mode);
+        // Çalışırken açılıp kapatılan örnek veri de yeni sürece taşınır.
+        args.retain(|a| !a.eq_ignore_ascii_case("--demo"));
+        if self.core.as_ref().is_some_and(|c| c.is_demo()) {
+            args.push("--demo".to_string());
+        }
+        std::process::Command::new(exe).args(&args).spawn().is_ok()
     }
 
     /// Seçili ekranın pencere sistemi tanıtıcısı (tam ekran için). "Hepsi" seçiliyse ana ekran.
@@ -1170,6 +1355,9 @@ impl App {
         let was_wallpaper = self.mode == Mode::Wallpaper && self.win.is_some();
         if let (Some(win), true) = (&self.win, was_wallpaper) {
             wallpaper::detach(win.handle);
+            // Linux: pencere yok edilmeden önce gizlenir; son kare masaüstünde asılı kalmasın.
+            #[cfg(target_os = "linux")]
+            win.window.set_visible(false);
         }
         self.win = None;
         if was_wallpaper {
@@ -1178,6 +1366,11 @@ impl App {
     }
 
     fn switch(&mut self, el: &ActiveEventLoop, mode: Mode) {
+        #[cfg(target_os = "linux")]
+        if self.respawn_for(el, mode) {
+            el.exit();
+            return;
+        }
         // Pencere ile tam ekran arasında aynı pencere kullanılır.
         if let (Some(win), true) = (&self.win, self.mode != Mode::Wallpaper && mode != Mode::Wallpaper) {
             let monitor = if cfg!(target_os = "macos") { self.monitor_for(el) } else { None };
@@ -1338,6 +1531,9 @@ impl App {
         if now.duration_since(self.check_t) > Duration::from_millis(1000) {
             self.check_t = now;
             self.covered = wallpaper::desktop_covered(handle, &win.parts);
+            // Linux: pencere, masaüstü katmanındaki yerini ve sırasını korur.
+            #[cfg(target_os = "linux")]
+            wallpaper::tend(handle);
         }
         let Some(core) = &mut self.core else { return };
         if self.covered {
@@ -1347,6 +1543,20 @@ impl App {
             return;
         }
         let pos = wallpaper::cursor_on_desktop(handle).filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < bounds.0 && p.1 < bounds.1);
+        // Linux'ta fare olaylarını pencere kendisi alır. İmlecin yeri yalnızca akvaryum saydam simge
+        // penceresinin altındayken ve imleç o pencerenin üstündeyken yoklamayla gelir.
+        #[cfg(target_os = "linux")]
+        {
+            if pos.is_none() {
+                if std::mem::take(&mut self.polled_cursor) {
+                    core.cursor = None;
+                }
+                self.left_tap.update(false, None, now);
+                self.middle_tap.update(false, None, now);
+                return;
+            }
+            self.polled_cursor = true;
+        }
         core.cursor = pos.map(|p| (p.0 as f32, p.1 as f32));
         if let Some((x, y)) = self.left_tap.update(wallpaper::feed_button_down(), pos, now) {
             core.click(x as f32, y as f32, false);
@@ -1366,12 +1576,7 @@ impl App {
         if count > 3 {
             self.failed = Some(sys::tr("Ekran kartı art arda yanıt vermedi; akvaryum kapatıldı.", "The graphics card kept failing; the aquarium was closed.").to_string());
         } else if let Ok(exe) = std::env::current_exe() {
-            let mut args: Vec<String> = std::env::args().skip(1).filter(|a| !matches!(a.to_lowercase().as_str(), "--wallpaper" | "-w" | "--fullscreen" | "-f" | "--window" | "--selftest-device-lost")).collect();
-            match self.mode {
-                Mode::Wallpaper => args.push("--wallpaper".to_string()),
-                Mode::Fullscreen => args.push("--fullscreen".to_string()),
-                Mode::Window | Mode::Saver => {}
-            }
+            let args = relaunch_args(self.mode);
             note!("ekran kartı aygıtı kayboldu; akvaryum yeniden başlatılıyor ({}. deneme)", "graphics device lost; restarting the aquarium (attempt {})", count);
             let _ = std::process::Command::new(exe).args(&args).env("PC_AQUARIUM_RELAUNCH", count.to_string()).spawn();
         }
@@ -1775,9 +1980,17 @@ impl ApplicationHandler<UserEvent> for App {
                     el.exit();
                     return;
                 }
+                // Linux: duvar kâğıdı penceresi tıklanınca klavyeyi de alır. Tepsi simgesi görünüyorsa
+                // tuşlar yok sayılır (masaüstündeyken basılan bir tuş ayar değiştirmesin); tepsi
+                // yoksa denetim klavyededir.
+                #[cfg(target_os = "linux")]
+                if self.mode == Mode::Wallpaper && self.tray.as_ref().is_some_and(|t| t.hosted()) {
+                    return;
+                }
                 match event.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => {
-                        if self.mode == Mode::Fullscreen {
+                        // Duvar kâğıdı penceresi yalnızca Linux'ta klavye alır: orada da Esc pencereye döner.
+                        if matches!(self.mode, Mode::Fullscreen | Mode::Wallpaper) {
                             self.want = Some(Mode::Window);
                         } else {
                             el.exit();
@@ -1834,6 +2047,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync_flags();
             }
         }
+        #[cfg(target_os = "linux")]
+        self.look_around(el);
         if self.cli.selftest {
             self.selftest();
             self.selftest_after_switch(el);
@@ -1950,6 +2165,12 @@ fn main() {
         } else if cli.exit_after.is_some() {
             builder.with_activate_ignoring_other_apps(false);
         }
+    }
+    // Linux: duvar kâğıdı bir X11 masaüstü penceresidir; Wayland oturumunda da X11 (XWayland)
+    // üstünden açılır.
+    #[cfg(target_os = "linux")]
+    if cli.mode == Mode::Wallpaper && sys::linux::x11::available() {
+        builder.with_x11();
     }
     let event_loop = match builder.build() {
         Ok(l) => l,

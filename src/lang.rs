@@ -115,13 +115,18 @@ pub fn system() -> Lang {
         .unwrap_or(Lang::En)
 }
 
+/// Linux: ortam değişkenlerinden, çeviri kitaplıklarının (gettext) baktığı sırayla. `LANGUAGE` bir
+/// öncelik listesidir ("tr:en"): desteklenen ilk dil alınır. Ötekilerde tanımlı olan ilk değişken
+/// geçerlidir; desteklenmeyen bir dilse İngilizce.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn system() -> Lang {
-    std::env::var("LC_ALL")
-        .ok()
-        .and_then(|v| Lang::from_locale(&v))
-        .or_else(|| std::env::var("LANG").ok().and_then(|v| Lang::from_locale(&v)))
-        .unwrap_or(Lang::En)
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    system_from(var("LANGUAGE").as_deref(), ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(var).as_deref())
+}
+
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+fn system_from(language: Option<&str>, locale: Option<&str>) -> Lang {
+    language.and_then(|list| list.split(':').find_map(Lang::from_locale)).or_else(|| locale.and_then(Lang::from_locale)).unwrap_or(Lang::En)
 }
 
 /// Geçerli dil: elle seçilen, yoksa Windows'unki.
@@ -240,6 +245,7 @@ texts! {
 
     // --- yardım satırı
     HelpWallpaper: "Click the desktop: feed   ·   Middle click: startle   ·   Hover a fish: details   ·   Settings and exit: the fish icon in the notification area", "Masaüstüne tıkla: yem at   ·   Orta tık: ürküt   ·   Balığın üstüne gel: bilgi   ·   Ayarlar ve çıkış: bildirim alanındaki balık simgesi", "Desktop anklicken: füttern   ·   Mittelklick: aufscheuchen   ·   Maus auf einen Fisch: Details   ·   Einstellungen und Beenden: Fischsymbol im Infobereich", "Cliquez sur le bureau : nourrir   ·   Clic du milieu : effrayer   ·   Survolez un poisson : détails   ·   Réglages et sortie : l'icône poisson dans la zone de notification", "Clic en el escritorio: dar de comer   ·   Clic central: asustar   ·   Pasa sobre un pez: detalles   ·   Ajustes y salir: el icono del pez en el área de notificación", "Clic sul desktop: dai da mangiare   ·   Clic centrale: spaventa   ·   Passa su un pesce: dettagli   ·   Impostazioni e uscita: l'icona del pesce nell'area di notifica", "Clique na área de trabalho: alimentar   ·   Clique do meio: assustar   ·   Passe sobre um peixe: detalhes   ·   Configurações e sair: o ícone do peixe na área de notificação", "Щелчок по рабочему столу: покормить   ·   Средний щелчок: спугнуть   ·   Наведите на рыбу: сведения   ·   Настройки и выход: значок рыбы в области уведомлений";
+    HelpWallpaperKeys: "Click the desktop: feed   ·   Middle click: startle   ·   Hover a fish: details   ·   Then on the keyboard: W window, Q quit", "Masaüstüne tıkla: yem at   ·   Orta tık: ürküt   ·   Balığın üstüne gel: bilgi   ·   Sonra klavyeden: W pencere, Q çıkış", "Desktop anklicken: füttern   ·   Mittelklick: aufscheuchen   ·   Maus auf einen Fisch: Details   ·   Danach per Tastatur: W Fenster, Q Beenden", "Cliquez sur le bureau : nourrir   ·   Clic du milieu : effrayer   ·   Survolez un poisson : détails   ·   Puis au clavier : W fenêtre, Q quitter", "Clic en el escritorio: dar de comer   ·   Clic central: asustar   ·   Pasa sobre un pez: detalles   ·   Después, con el teclado: W ventana, Q salir", "Clic sul desktop: dai da mangiare   ·   Clic centrale: spaventa   ·   Passa su un pesce: dettagli   ·   Poi dalla tastiera: W finestra, Q esci", "Clique na área de trabalho: alimentar   ·   Clique do meio: assustar   ·   Passe sobre um peixe: detalhes   ·   Depois, no teclado: W janela, Q sair", "Щелчок по рабочему столу: покормить   ·   Средний щелчок: спугнуть   ·   Наведите на рыбу: сведения   ·   Затем с клавиатуры: W — окно, Q — выход";
     HelpWindow: "Click: feed  ·  Right click: startle  ·  L: labels  ·  H: panel  ·  T: time of day  ·  D: demo  ·  W: wallpaper  ·  F11: fullscreen  ·  M: screen  ·  S: save image  ·  G: language  ·  Esc: quit", "Tıkla: yem at  ·  Sağ tık: ürküt  ·  L: etiketler  ·  H: panel  ·  T: gün/gece  ·  D: demo  ·  W: duvar kâğıdı  ·  F11: tam ekran  ·  M: ekran  ·  S: görüntü kaydet  ·  G: dil  ·  Esc: çık", "Klick: füttern  ·  Rechtsklick: aufscheuchen  ·  L: Namen  ·  H: Panel  ·  T: Tageszeit  ·  D: Demo  ·  W: Hintergrundbild  ·  F11: Vollbild  ·  M: Bildschirm  ·  S: Bild speichern  ·  G: Sprache  ·  Esc: Beenden", "Clic : nourrir  ·  Clic droit : effrayer  ·  L : noms  ·  H : panneau  ·  T : moment de la journée  ·  D : démo  ·  W : fond d'écran  ·  F11 : plein écran  ·  M : écran  ·  S : enregistrer l'image  ·  G : langue  ·  Échap : quitter", "Clic: dar de comer  ·  Clic derecho: asustar  ·  L: nombres  ·  H: panel  ·  T: hora del día  ·  D: demo  ·  W: fondo de pantalla  ·  F11: pantalla completa  ·  M: pantalla  ·  S: guardar imagen  ·  G: idioma  ·  Esc: salir", "Clic: dai da mangiare  ·  Clic destro: spaventa  ·  L: nomi  ·  H: pannello  ·  T: ora del giorno  ·  D: demo  ·  W: sfondo  ·  F11: schermo intero  ·  M: schermo  ·  S: salva immagine  ·  G: lingua  ·  Esc: esci", "Clique: alimentar  ·  Clique direito: assustar  ·  L: nomes  ·  H: painel  ·  T: hora do dia  ·  D: demo  ·  W: papel de parede  ·  F11: tela cheia  ·  M: tela  ·  S: salvar imagem  ·  G: idioma  ·  Esc: sair", "Щелчок: покормить  ·  Правый щелчок: спугнуть  ·  L: подписи  ·  H: панель  ·  T: время суток  ·  D: демо  ·  W: обои  ·  F11: полный экран  ·  M: экран  ·  S: сохранить снимок  ·  G: язык  ·  Esc: выход";
 
     // --- simge menüsü
@@ -302,6 +308,53 @@ texts! {
     ProgThisApp: "PC Aquarium (this app)", "PC Aquarium (bu uygulama)", "PC Aquarium (diese App)", "PC Aquarium (cette application)", "PC Aquarium (esta aplicación)", "PC Aquarium (questa app)", "PC Aquarium (este aplicativo)", "PC Aquarium (это приложение)";
 }
 
+/// "Oturum açılınca" diye yazılan açılışta başlatma metinleri: macOS ve Linux'ta ortak.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+const AUTOSTART_ON: [&str; COUNT] = [
+    "Will start as wallpaper at login",
+    "Oturum açılınca duvar kâğıdı olarak başlayacak",
+    "Startet künftig bei der Anmeldung als Hintergrundbild",
+    "Démarrera à l'ouverture de session comme fond d'écran",
+    "Se iniciará al abrir sesión como fondo de pantalla",
+    "Si avvierà al login come sfondo",
+    "Vai iniciar no login como papel de parede",
+    "Будет запускаться при входе как обои",
+];
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+const MENU_AUTOSTART: [&str; COUNT] = [
+    "Start as wallpaper at login",
+    "Oturum açılınca duvar kâğıdı olarak başlat",
+    "Bei Anmeldung als Hintergrundbild starten",
+    "Démarrer à l'ouverture de session comme fond d'écran",
+    "Iniciar al abrir sesión como fondo de pantalla",
+    "Avvia al login come sfondo",
+    "Iniciar no login como papel de parede",
+    "Запускать при входе как обои",
+];
+
+/// Linux'ta, Windows'un adını taşıyan metinlerin karşılıkları.
+#[cfg(any(target_os = "linux", test))]
+fn linux_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
+    const FOLLOW_SYSTEM: [&str; COUNT] = [
+        "Language: follows the system ({})",
+        "Dil: sistemin dili ({})",
+        "Sprache: wie das System ({})",
+        "Langue : celle du système ({})",
+        "Idioma: el del sistema ({})",
+        "Lingua: quella di sistema ({})",
+        "Idioma: o do sistema ({})",
+        "Язык: как в системе ({})",
+    ];
+    const MENU_LANG_AUTO: [&str; COUNT] = ["Follow the system", "Sistemin dili", "Wie das System", "Celle du système", "El del sistema", "Quella di sistema", "O do sistema", "Как в системе"];
+    match msg {
+        Msg::LanguageFollowsWindows => Some(&FOLLOW_SYSTEM),
+        Msg::AutostartOn => Some(&AUTOSTART_ON),
+        Msg::MenuLanguageAuto => Some(&MENU_LANG_AUTO),
+        Msg::MenuAutostart => Some(&MENU_AUTOSTART),
+        _ => None,
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn macos_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
     const FOLLOW_MACOS: [&str; COUNT] = [
@@ -313,16 +366,6 @@ fn macos_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
         "Lingua: quella di macOS ({})",
         "Idioma: o do macOS ({})",
         "Язык: как в macOS ({})",
-    ];
-    const AUTOSTART_ON: [&str; COUNT] = [
-        "Will start as wallpaper at login",
-        "Oturum açılınca duvar kâğıdı olarak başlayacak",
-        "Startet künftig bei der Anmeldung als Hintergrundbild",
-        "Démarrera à l'ouverture de session comme fond d'écran",
-        "Se iniciará al abrir sesión como fondo de pantalla",
-        "Si avvierà al login come sfondo",
-        "Vai iniciar no login como papel de parede",
-        "Будет запускаться при входе как обои",
     ];
     const HELP_WALLPAPER: [&str; COUNT] = [
         "Click the desktop: feed   ·   Middle / Option+click: startle   ·   Hover a fish: details   ·   Settings and exit: the fish icon in the menu bar",
@@ -344,16 +387,6 @@ fn macos_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
         "O do macOS",
         "Как в macOS",
     ];
-    const MENU_AUTOSTART: [&str; COUNT] = [
-        "Start as wallpaper at login",
-        "Oturum açılınca duvar kâğıdı olarak başlat",
-        "Bei Anmeldung als Hintergrundbild starten",
-        "Démarrer à l'ouverture de session comme fond d'écran",
-        "Iniciar al abrir sesión como fondo de pantalla",
-        "Avvia al login come sfondo",
-        "Iniciar no login como papel de parede",
-        "Запускать при входе как обои",
-    ];
     match msg {
         Msg::LanguageFollowsWindows => Some(&FOLLOW_MACOS),
         Msg::AutostartOn => Some(&AUTOSTART_ON),
@@ -368,6 +401,10 @@ fn macos_override(msg: Msg) -> Option<&'static [&'static str; COUNT]> {
 pub fn in_lang(msg: Msg, lang: Lang) -> &'static str {
     #[cfg(target_os = "macos")]
     if let Some(row) = macos_override(msg) {
+        return row[lang.index()];
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(row) = linux_override(msg) {
         return row[lang.index()];
     }
     TABLE[msg as usize][lang.index()]
@@ -600,5 +637,36 @@ mod tests {
         assert_eq!(Lang::from_locale("tr-TR"), Some(Lang::Tr));
         assert_eq!(Lang::from_locale("pt_BR.UTF-8"), Some(Lang::Pt));
         assert_eq!(Lang::from_locale("ja-JP"), None);
+    }
+
+    #[test]
+    fn linux_texts_do_not_mention_windows() {
+        for msg in [Msg::LanguageFollowsWindows, Msg::AutostartOn, Msg::MenuLanguageAuto, Msg::MenuAutostart] {
+            let row = linux_override(msg).unwrap();
+            let base = TABLE[msg as usize];
+            for lang in ALL {
+                let t = row[lang.index()];
+                assert!(!t.trim().is_empty());
+                assert_eq!(t, t.trim());
+                assert_eq!(holes(t), holes(base[0]));
+                assert!(!t.contains("Windows") && !t.contains("macOS"), "{msg:?}: {lang:?}");
+            }
+        }
+        assert!(linux_override(Msg::MenuQuit).is_none());
+    }
+
+    #[test]
+    fn the_system_language_follows_the_locale_variables() {
+        // LANGUAGE bir öncelik listesidir: desteklenen ilk dil.
+        assert_eq!(system_from(Some("tr:en"), Some("en_US.UTF-8")), Lang::Tr);
+        assert_eq!(system_from(Some("ja:de_AT:en"), None), Lang::De);
+        // Yoksa yerel ayar: "pt_BR.UTF-8", "ru_RU", "de_DE@euro".
+        assert_eq!(system_from(None, Some("pt_BR.UTF-8")), Lang::Pt);
+        assert_eq!(system_from(None, Some("ru_RU")), Lang::Ru);
+        assert_eq!(system_from(None, Some("de_DE@euro")), Lang::De);
+        // Desteklenmeyen dil, "C" yerel ayarı ya da hiçbir şey: İngilizce.
+        assert_eq!(system_from(None, Some("ja_JP.UTF-8")), Lang::En);
+        assert_eq!(system_from(Some("ja"), Some("C")), Lang::En);
+        assert_eq!(system_from(None, None), Lang::En);
     }
 }

@@ -99,7 +99,7 @@ impl Choice {
 }
 
 /// Sıra: ana ekran başta, ötekiler soldan sağa, sonra yukarıdan aşağıya.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub fn order(screens: &mut [Screen]) {
     screens.sort_by_key(|s| (!s.primary, s.x, s.y));
 }
@@ -153,6 +153,41 @@ fn list_with_ids() -> Vec<(Screen, u32)> {
         .collect();
     out.sort_by_key(|(s, _)| (!s.primary, s.x, s.y));
     out
+}
+
+/// Pencere sisteminin (winit) bildirdiği ekranlar. X11 ekranı olmayan, yalnızca Wayland'li
+/// oturumlarda liste buradan gelir.
+#[cfg(target_os = "linux")]
+static REPORTED: std::sync::Mutex<Vec<Screen>> = std::sync::Mutex::new(Vec::new());
+
+/// Olay döngüsü, gördüğü ekranları buraya bildirir (bkz. `REPORTED`).
+#[cfg(target_os = "linux")]
+pub fn report(screens: Vec<Screen>) {
+    if let Ok(mut reported) = REPORTED.lock() {
+        *reported = screens;
+    }
+}
+
+/// Listeyi numara sırasına koyar ve tam olarak bir ana ekran bırakır: ana ekran bildirilmemişse
+/// (Wayland'de böyle bir kavram yoktur) en soldaki, birden çok bildirilmişse ilki ana ekrandır.
+#[cfg(any(target_os = "linux", test))]
+fn settle(screens: &mut [Screen]) {
+    order(screens);
+    for (i, s) in screens.iter_mut().enumerate() {
+        s.primary = i == 0;
+    }
+}
+
+/// Bağlı ekranlar, numara sırasıyla. X11 (ya da XWayland) varsa ondan okunur: hangisinin ana
+/// ekran olduğunu o bilir ve duvar kâğıdı penceresi de onun koordinatlarıyla yerleşir.
+#[cfg(target_os = "linux")]
+pub fn list() -> Vec<Screen> {
+    let mut screens = super::linux::x11::monitors();
+    if screens.is_empty() {
+        screens = REPORTED.lock().map(|r| r.clone()).unwrap_or_default();
+    }
+    settle(&mut screens);
+    screens
 }
 
 /// Seçime göre akvaryumun yerleşimi.
@@ -246,6 +281,23 @@ mod tests {
         let mut three = vec![screen(1920, 0, 1920, 1080, false), screen(-1920, 0, 1920, 1080, false), screen(0, 0, 1920, 1080, true)];
         order(&mut three);
         assert_eq!(three.iter().map(|s| s.x).collect::<Vec<_>>(), vec![0, -1920, 1920]);
+    }
+
+    #[test]
+    fn exactly_one_screen_is_the_main_one() {
+        // Ana ekran bildirilmemiş: en soldaki ana ekran olur.
+        let mut v = vec![screen(1920, 0, 1920, 1080, false), screen(0, 0, 1920, 1080, false)];
+        settle(&mut v);
+        assert_eq!(v.iter().map(|s| (s.x, s.primary)).collect::<Vec<_>>(), vec![(0, true), (1920, false)]);
+        // İki ekran da ana ekran olduğunu söylüyor: ilki kalır.
+        let mut v = vec![screen(1920, 0, 1920, 1080, true), screen(0, 0, 1920, 1080, true)];
+        settle(&mut v);
+        assert_eq!(v.iter().map(|s| (s.x, s.primary)).collect::<Vec<_>>(), vec![(0, true), (1920, false)]);
+        // Bildirilen ana ekran sağdaysa da bir numara odur.
+        let mut v = vec![screen(0, 0, 1920, 1080, false), screen(1920, 0, 2560, 1440, true)];
+        settle(&mut v);
+        assert_eq!(v.iter().map(|s| (s.x, s.primary)).collect::<Vec<_>>(), vec![(1920, true), (0, false)]);
+        settle(&mut []);
     }
 
     #[test]

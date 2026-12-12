@@ -1,0 +1,382 @@
+//! X11 üstünden masaüstü işleri: ekranların listesi, duvar kâğıdı penceresinin masaüstü katmanına
+//! yerleştirilmesi, imlecin ve öteki pencerelerin yoklanması.
+//!
+//! Wayland oturumlarında da kullanılır: orada X11 programları XWayland üstünden çalışır ve
+//! pencere yöneticileri onların "masaüstü" türündeki pencerelerini de masaüstü katmanına koyar.
+//!
+//! Buradaki bağlantı winit'inkinden ayrıdır; yalnızca sorgular ve birkaç pencere isteği içindir.
+
+use crate::sys::screens::{Rect, Screen};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
+use x11rb::connection::Connection;
+use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt as _, ImageFormat, ImageOrder, MapState, PropMode, StackMode, Window};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
+        _NET_WM_WINDOW_TYPE_DOCK,
+        _NET_WM_STATE,
+        _NET_WM_STATE_STICKY,
+        _NET_WM_STATE_SKIP_TASKBAR,
+        _NET_WM_STATE_SKIP_PAGER,
+        _NET_WM_STATE_BELOW,
+        _NET_WM_STATE_HIDDEN,
+        _NET_WM_STATE_FULLSCREEN,
+        _NET_WM_STATE_MAXIMIZED_VERT,
+        _NET_WM_STATE_MAXIMIZED_HORZ,
+        _NET_WM_DESKTOP,
+        _NET_CURRENT_DESKTOP,
+        _NET_CLIENT_LIST_STACKING,
+        _NET_ACTIVE_WINDOW,
+        _NET_FRAME_EXTENTS,
+        _NET_SUPPORTING_WM_CHECK,
+        _NET_SUPPORTED,
+        _NET_WM_NAME,
+        UTF8_STRING,
+    }
+}
+
+struct Session {
+    conn: RustConnection,
+    root: Window,
+    atoms: Atoms,
+    /// Sunucu, bir Wayland oturumunun içinde çalışan XWayland mı?
+    xwayland: bool,
+    /// Sunucu ekranların listesini verebiliyor mu (RandR 1.5)?
+    monitors: bool,
+    /// Görüntülerde bir pikselin baytları en az anlamlısından mı başlıyor?
+    lsb: bool,
+    /// Kök pencerenin renk maskeleri (kırmızı, yeşil, mavi).
+    masks: (u32, u32, u32),
+}
+
+fn open() -> Option<Session> {
+    let (conn, screen) = RustConnection::connect(None).ok()?;
+    let (root, lsb, masks) = {
+        let setup = conn.setup();
+        let s = setup.roots.get(screen)?;
+        let masks = s.allowed_depths.iter().flat_map(|d| d.visuals.iter()).find(|v| v.visual_id == s.root_visual).map(|v| (v.red_mask, v.green_mask, v.blue_mask)).unwrap_or((0xFF0000, 0xFF00, 0xFF));
+        (s.root, setup.image_byte_order == ImageOrder::LSB_FIRST, masks)
+    };
+    let atoms = Atoms::new(&conn).ok()?.reply().ok()?;
+    let monitors = conn.randr_query_version(1, 5).ok().and_then(|c| c.reply().ok()).map(|v| (v.major_version, v.minor_version) >= (1, 5)).unwrap_or(false);
+    // XWayland kendini bu adlı eklentiyle tanıtır.
+    let xwayland = conn.query_extension(b"XWAYLAND").ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.present);
+    Some(Session { conn, root, atoms, xwayland, monitors, lsb, masks })
+}
+
+/// Bağlantı ilk gerektiğinde açılır ve uygulama boyunca açık kalır. X11 ekranı yoksa `None`.
+fn session() -> Option<&'static Session> {
+    static SESSION: OnceLock<Option<Session>> = OnceLock::new();
+    SESSION.get_or_init(open).as_ref()
+}
+
+/// Bir X11 ekranına (ya da XWayland'e) bağlanılabiliyor mu?
+pub fn available() -> bool {
+    session().is_some()
+}
+
+impl Session {
+    /// 32 bitlik değerlerden oluşan bir özellik (pencere listesi, atom listesi, sayı).
+    fn values(&self, win: Window, property: u32) -> Vec<u32> {
+        self.conn.get_property(false, win, property, AtomEnum::ANY, 0, 8192).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default()
+    }
+
+    fn text(&self, win: Window, property: u32) -> String {
+        self.conn.get_property(false, win, property, AtomEnum::ANY, 0, 256).ok().and_then(|c| c.reply().ok()).map(|r| String::from_utf8_lossy(&r.value).into_owned()).unwrap_or_default()
+    }
+
+    fn is_desktop(&self, win: Window) -> bool {
+        self.values(win, self.atoms._NET_WM_WINDOW_TYPE).contains(&self.atoms._NET_WM_WINDOW_TYPE_DESKTOP)
+    }
+
+    /// Pencerenin kendisi ya da (pencere yöneticisinin çerçevesiyse) içindeki pencere masaüstü türünde mi?
+    fn holds_desktop(&self, win: Window, depth: u32) -> bool {
+        if self.is_desktop(win) {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let children = self.conn.query_tree(win).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default();
+        children.into_iter().any(|c| self.holds_desktop(c, depth - 1))
+    }
+
+    /// Pencerenin kök pencerenin hemen altındaki atası (pencere yöneticisi çerçeve eklediyse o çerçeve).
+    fn top_level(&self, win: Window) -> Window {
+        let mut current = win;
+        for _ in 0..16 {
+            let Some(tree) = self.conn.query_tree(current).ok().and_then(|c| c.reply().ok()) else { break };
+            if tree.parent == self.root || tree.parent == 0 {
+                break;
+            }
+            current = tree.parent;
+        }
+        current
+    }
+
+    /// Pencerenin ekrandaki yeri: (x, y, genişlik, yükseklik).
+    fn rect(&self, win: Window) -> Option<Rect> {
+        let size = self.conn.get_geometry(win).ok()?;
+        let origin = self.conn.translate_coordinates(win, self.root, 0, 0).ok()?;
+        let (size, origin) = (size.reply().ok()?, origin.reply().ok()?);
+        Some((origin.dst_x as i32, origin.dst_y as i32, size.width as i32, size.height as i32))
+    }
+
+    fn stack(&self, win: Window, mode: StackMode) {
+        let _ = self.conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(mode));
+    }
+}
+
+/// Bağlı ekranlar (sırasız). X11 ekranı yoksa boş.
+pub fn monitors() -> Vec<Screen> {
+    let Some(s) = session() else { return Vec::new() };
+    let mut out: Vec<Screen> = Vec::new();
+    if s.monitors {
+        if let Some(reply) = s.conn.randr_get_monitors(s.root, true).ok().and_then(|c| c.reply().ok()) {
+            for m in reply.monitors {
+                let screen = Screen { x: m.x as i32, y: m.y as i32, w: m.width as i32, h: m.height as i32, primary: m.primary };
+                // Aynı görüntüyü gösteren (yansıtılan) ekranlar tek ekran sayılır.
+                if screen.w > 0 && screen.h > 0 && !out.iter().any(|o| o.rect() == screen.rect()) {
+                    out.push(screen);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        // Liste alınamıyorsa kök pencerenin tamamı tek ekrandır.
+        if let Some(g) = s.conn.get_geometry(s.root).ok().and_then(|c| c.reply().ok()) {
+            out.push(Screen { x: 0, y: 0, w: g.width as i32, h: g.height as i32, primary: true });
+        }
+    }
+    out
+}
+
+/// Pencere yöneticisinin adı (tanılama için); yoksa boş.
+pub fn window_manager() -> String {
+    let Some(s) = session() else { return String::new() };
+    match s.values(s.root, s.atoms._NET_SUPPORTING_WM_CHECK).first() {
+        Some(owner) => s.text(*owner, s.atoms._NET_WM_NAME),
+        None => String::new(),
+    }
+}
+
+/// X11 sunucusu, bir Wayland oturumunun içindeki XWayland mı?
+pub fn is_xwayland() -> bool {
+    session().is_some_and(|s| s.xwayland)
+}
+
+/// Pencere yöneticisi "masaüstü" türündeki pencereleri tanıyor mu? Tanımıyorsa (ya da hiç pencere
+/// yöneticisi yoksa) pencere onun yönetimine bırakılmadan en alta yerleştirilir.
+pub fn manages_desktop_windows() -> bool {
+    let Some(s) = session() else { return false };
+    s.values(s.root, s.atoms._NET_SUPPORTED).contains(&s.atoms._NET_WM_WINDOW_TYPE_DESKTOP)
+}
+
+/// Akvaryum penceresinin en üst düzeydeki atası (bkz. `Session::top_level`).
+static OWN_TOP: AtomicU32 = AtomicU32::new(0);
+/// Pencerenin yeri yeniden istenebilecek kalan deneme sayısı (pencere yöneticisi kabul etmiyorsa ısrar edilmez).
+static PLACE_TRIES: AtomicU32 = AtomicU32::new(0);
+
+/// Pencere görünmeden önce: her çalışma alanında dursun, görev çubuğunda ve pencere listesinde
+/// yer almasın. (Pencereyi görünür yapmak winit'in işidir: kendi tuttuğu durumla uyuşmayan bir
+/// pencereyi yeniden gizler.)
+pub fn prepare_desktop_window(win: Window) -> Result<(), String> {
+    let s = session().ok_or_else(|| crate::sys::tr("X11 ekranına bağlanılamadı.", "Could not connect to the X11 display.").to_string())?;
+    let a = &s.atoms;
+    let run = || -> Result<(), x11rb::errors::ConnectionError> {
+        s.conn.change_property32(PropMode::REPLACE, win, a._NET_WM_STATE, AtomEnum::ATOM, &[a._NET_WM_STATE_STICKY, a._NET_WM_STATE_SKIP_TASKBAR, a._NET_WM_STATE_SKIP_PAGER, a._NET_WM_STATE_BELOW])?;
+        s.conn.change_property32(PropMode::REPLACE, win, a._NET_WM_DESKTOP, AtomEnum::CARDINAL, &[0xFFFF_FFFF])?;
+        s.conn.flush()
+    };
+    run().map_err(|e| text2!("Pencere masaüstüne yerleştirilemedi: {}", "Could not place the window on the desktop: {}", e))
+}
+
+/// Görünür yapılan pencereyi yerine ve sırasına koyar. `below`: masaüstü katmanındaki öteki
+/// pencerelerin (masaüstü ortamının simge penceresi) altına mı, üstüne mi?
+pub fn place_desktop_window(win: Window, rect: Rect, below: bool) {
+    let Some(s) = session() else { return };
+    // Pencereyi görünür yapma isteği başka bir bağlantıdan (winit'inkinden) gitti ve pencere
+    // yöneticisi onu kendi sırasıyla işler: görünene kadar kısa bir süre beklenir.
+    for _ in 0..40 {
+        let shown = s.conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
+        if shown {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let _ = s.conn.configure_window(win, &ConfigureWindowAux::new().x(rect.0).y(rect.1).width(rect.2.max(1) as u32).height(rect.3.max(1) as u32));
+    if below {
+        s.stack(win, StackMode::BELOW);
+    }
+    let _ = s.conn.flush();
+    OWN_TOP.store(0, Ordering::Relaxed);
+    PLACE_TRIES.store(6, Ordering::Relaxed);
+}
+
+/// Saniyede bir çağrılır: pencere, masaüstü katmanındaki yerini ve sırasını korur.
+pub fn tend_desktop_window(win: Window, rect: Rect, below: bool, managed: bool) {
+    let Some(s) = session() else { return };
+    // Yanıtı beklenmeyen isteklerin hataları (o sırada kapanmış bir pencere) birikmesin.
+    while let Ok(Some(_)) = s.conn.poll_for_event() {}
+    OWN_TOP.store(s.top_level(win), Ordering::Relaxed);
+    if managed {
+        let list = s.values(s.root, s.atoms._NET_CLIENT_LIST_STACKING);
+        if let Some(at) = list.iter().position(|w| *w == win) {
+            // Liste alttan üste sıralıdır. Masaüstü ortamı kendi masaüstü penceresini yeniden açarsa
+            // (oturum açılırken, kabuk yeniden başlayınca) sıra bozulur.
+            if below && list[..at].iter().any(|w| s.is_desktop(*w)) {
+                s.stack(win, StackMode::BELOW);
+            } else if !below && list[at + 1..].iter().any(|w| s.is_desktop(*w)) {
+                s.stack(win, StackMode::ABOVE);
+            }
+        }
+    } else {
+        // Yönetilmeyen pencere: yeni açılan pencerelerin de altında kalmalı.
+        let siblings = s.conn.query_tree(s.root).ok().and_then(|c| c.reply().ok()).map(|t| t.children).unwrap_or_default();
+        if siblings.first() != Some(&win) {
+            s.stack(win, StackMode::BELOW);
+        }
+    }
+    if s.rect(win).is_some_and(|now| now != rect) && PLACE_TRIES.load(Ordering::Relaxed) > 0 {
+        PLACE_TRIES.fetch_sub(1, Ordering::Relaxed);
+        let _ = s.conn.configure_window(win, &ConfigureWindowAux::new().x(rect.0).y(rect.1).width(rect.2.max(1) as u32).height(rect.3.max(1) as u32));
+    }
+    let _ = s.conn.flush();
+}
+
+/// Ekranı kaplıyor olabilecek pencerelerin dikdörtgenleri (sol, üst, sağ, alt): tam ekran ya da
+/// büyütülmüş pencereler ve öndeki pencere. Simge durumundakiler, başka çalışma alanındakiler,
+/// paneller ve masaüstü pencereleri sayılmaz.
+pub fn covering_windows(own: Window) -> Vec<(i32, i32, i32, i32)> {
+    let Some(s) = session() else { return Vec::new() };
+    let a = &s.atoms;
+    let current = s.values(s.root, a._NET_CURRENT_DESKTOP).first().copied();
+    let active = s.values(s.root, a._NET_ACTIVE_WINDOW).first().copied();
+    let mut out = Vec::new();
+    for win in s.values(s.root, a._NET_CLIENT_LIST_STACKING) {
+        if win == own {
+            continue;
+        }
+        let state = s.values(win, a._NET_WM_STATE);
+        let has = |atom: u32| state.contains(&atom);
+        let filling = has(a._NET_WM_STATE_FULLSCREEN) || (has(a._NET_WM_STATE_MAXIMIZED_VERT) && has(a._NET_WM_STATE_MAXIMIZED_HORZ));
+        if has(a._NET_WM_STATE_HIDDEN) || !(filling || Some(win) == active) {
+            continue;
+        }
+        let kind = s.values(win, a._NET_WM_WINDOW_TYPE);
+        if kind.contains(&a._NET_WM_WINDOW_TYPE_DESKTOP) || kind.contains(&a._NET_WM_WINDOW_TYPE_DOCK) {
+            continue;
+        }
+        if let (Some(current), Some(on)) = (current, s.values(win, a._NET_WM_DESKTOP).first().copied()) {
+            if on != current && on != 0xFFFF_FFFF {
+                continue;
+            }
+        }
+        let Some((x, y, w, h)) = s.rect(win) else { continue };
+        // Çerçevenin kalınlıkları: sol, sağ, üst, alt.
+        let frame = s.values(win, a._NET_FRAME_EXTENTS);
+        let edge = |i: usize| frame.get(i).copied().unwrap_or(0).min(512) as i32;
+        out.push((x - edge(0), y - edge(2), x + w + edge(1), y + h + edge(3)));
+    }
+    out
+}
+
+/// İmlecin altında ne var?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Over {
+    /// Akvaryum penceresi: fare olaylarını pencere kendisi alır.
+    Own,
+    /// Başka bir masaüstü penceresi (akvaryumun üstündeki saydam simge katmanı).
+    Desktop,
+    Elsewhere,
+}
+
+pub struct Pointer {
+    /// Ekran koordinatı.
+    pub x: i32,
+    pub y: i32,
+    /// Basılı fare tuşları: 1 sol, 2 orta, 4 sağ.
+    pub buttons: u8,
+    pub over: Over,
+}
+
+/// Son bakılan pencere ve masaüstü penceresi olup olmadığı: imleç aynı pencerenin üstünde
+/// durdukça yeniden sorulmaz.
+static LAST_UNDER: AtomicU32 = AtomicU32::new(0);
+static LAST_UNDER_DESKTOP: AtomicU32 = AtomicU32::new(0);
+
+pub fn pointer(own: Window) -> Option<Pointer> {
+    let s = session()?;
+    let p = s.conn.query_pointer(s.root).ok()?.reply().ok()?;
+    if !p.same_screen {
+        return None;
+    }
+    let mut top = OWN_TOP.load(Ordering::Relaxed);
+    if top == 0 {
+        top = s.top_level(own);
+        OWN_TOP.store(top, Ordering::Relaxed);
+    }
+    let over = if p.child == 0 {
+        Over::Elsewhere
+    } else if p.child == top || p.child == own {
+        Over::Own
+    } else {
+        if LAST_UNDER.swap(p.child, Ordering::Relaxed) != p.child {
+            LAST_UNDER_DESKTOP.store(s.holds_desktop(p.child, 2) as u32, Ordering::Relaxed);
+        }
+        if LAST_UNDER_DESKTOP.load(Ordering::Relaxed) != 0 {
+            Over::Desktop
+        } else {
+            Over::Elsewhere
+        }
+    };
+    let mask = u16::from(p.mask);
+    Some(Pointer { x: p.root_x as i32, y: p.root_y as i32, buttons: ((mask >> 8) & 7) as u8, over })
+}
+
+/// Ekranın bir bölgesinin o anki görüntüsü (RGBA). Öz sınama içindir: çizdiğimiz kare gerçekten
+/// masaüstünde görünüyor mu? Görüntü süreçten dışarı çıkmaz.
+pub fn capture(region: Rect) -> Option<(u32, u32, Vec<u8>)> {
+    let s = session()?;
+    let root = s.conn.get_geometry(s.root).ok()?.reply().ok()?;
+    // Kök pencerenin dışına taşan bölüm alınamaz.
+    let (x0, y0) = (region.0.max(0), region.1.max(0));
+    let (x1, y1) = ((region.0 + region.2).min(root.width as i32), (region.1 + region.3).min(root.height as i32));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    let image = s.conn.get_image(ImageFormat::Z_PIXMAP, s.root, x0 as i16, y0 as i16, w as u16, h as u16, !0).ok()?.reply().ok()?;
+    // Yalnızca bugünün olağan düzeni: piksel başına dört bayt.
+    if !matches!(image.depth, 24 | 32) || image.data.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let shift = |mask: u32| mask.trailing_zeros().min(24);
+    let (red, green, blue) = (shift(s.masks.0), shift(s.masks.1), shift(s.masks.2));
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for px in image.data.chunks_exact(4).take((w * h) as usize) {
+        let bytes = [px[0], px[1], px[2], px[3]];
+        let v = if s.lsb { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) };
+        rgba.extend_from_slice(&[(v >> red) as u8, (v >> green) as u8, (v >> blue) as u8, 255]);
+    }
+    Some((w, h, rgba))
+}
+
+/// Pencerenin yeri ve masaüstü pencereleri arasındaki sırası (tanılama için).
+pub fn describe(win: Window) -> String {
+    let Some(s) = session() else { return String::new() };
+    let place = s.rect(win).map(|r| format!("{},{} {}x{}", r.0, r.1, r.2, r.3)).unwrap_or_default();
+    let manager = window_manager();
+    let list = s.values(s.root, s.atoms._NET_CLIENT_LIST_STACKING);
+    let order = match list.iter().position(|w| *w == win) {
+        Some(at) => format!(" | {}/{}", at + 1, list.len()),
+        None => String::new(),
+    };
+    format!("X11 0x{win:x} [{place}] | {}{order}", if manager.is_empty() { "-" } else { manager.as_str() })
+}

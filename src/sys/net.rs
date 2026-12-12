@@ -3,6 +3,7 @@
 //! Windows'un bağlantı tablosu okunur; adresler yalnızca gömülü tabloda aranır.
 
 use super::geo::Geo;
+#[cfg(any(windows, target_os = "macos"))]
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[cfg(windows)]
@@ -151,4 +152,23 @@ pub fn connections(geo: &Geo) -> Vec<Conn> {
     let mut ctx = Ctx { geo, out: Vec::new() };
     unsafe { super::macos_ffi::pa_tcp_connections(&mut ctx as *mut Ctx<'_> as *mut std::ffi::c_void, on_conn) };
     ctx.out
+}
+
+/// Linux: çekirdeğin bağlantı tablosu (`/proc/net/tcp`) okunur; bağlantının sahibi, süreçlerin açık
+/// dosyaları arasında aranır (bkz. `linux::procfs::Sockets`).
+#[cfg(target_os = "linux")]
+pub fn connections(geo: &Geo, sockets: &mut super::linux::procfs::Sockets) -> Vec<Conn> {
+    use std::net::IpAddr;
+    let mut out = Vec::new();
+    for (pid, s) in sockets.connections() {
+        let (local, remote) = (s.local_port.to_be_bytes(), s.remote_port.to_be_bytes());
+        let (code, key) = match s.remote {
+            IpAddr::V4(ip) => (geo.v4(ip), fnv(&[&[4], &local, &ip.octets(), &remote])),
+            IpAddr::V6(ip) => (geo.v6(ip), fnv(&[&[6], &local, &ip.octets(), &remote])),
+        };
+        if let Some(code) = code {
+            out.push(Conn { pid, code, key });
+        }
+    }
+    out
 }

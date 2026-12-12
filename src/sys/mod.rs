@@ -2,17 +2,19 @@
 
 pub mod demo;
 pub mod geo;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod net;
 pub mod procs;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod screens;
 pub mod settings;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod tray;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod vsync;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod wallpaper;
 
 #[cfg(target_os = "macos")]
@@ -197,7 +199,12 @@ pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
     (out[0], out[1], out[2], out[3], out[4], out[5])
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
+    linux::local_time()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {
     (2026, 1, 1, 13, 0, 0)
 }
@@ -291,7 +298,12 @@ pub fn process_memory_mb() -> (f32, f32) {
     (res, foot)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn process_memory_mb() -> (f32, f32) {
+    linux::process_memory_mb()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn process_memory_mb() -> (f32, f32) {
     (0.0, 0.0)
 }

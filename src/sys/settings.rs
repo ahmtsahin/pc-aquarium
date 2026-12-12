@@ -272,14 +272,88 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// Linux'ta oturum açılışında başlatılacak programlar, masaüstünün `autostart` klasöründeki
+/// `.desktop` dosyalarıdır.
+#[cfg(target_os = "linux")]
+fn autostart_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+        .map(|p| p.join("autostart").join("pc-aquarium.desktop"))
+}
+
+/// `.desktop` dosyasının `Exec` satırı için bir sözcüğü tırnağa alır. Tırnak içinde çift tırnak,
+/// ters tırnak, dolar ve ters bölü işaretlerinin önüne ters bölü gelir; dosyadaki her ters bölü de
+/// ayrıca ikilenir. Yüzde işareti alan kodlarının (`%f`, `%u`) başıdır, o da ikilenir. Satır sonu
+/// gibi denetim karakterleri yazılamaz.
+#[cfg(any(target_os = "linux", test))]
+fn exec_quote(word: &str) -> Option<String> {
+    let mut out = String::with_capacity(word.len() + 8);
+    out.push('"');
+    for ch in word.chars() {
+        match ch {
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
+                out.push(ch);
+            }
+            '\\' => out.push_str("\\\\\\\\"),
+            '%' => out.push_str("%%"),
+            c if c.is_control() => return None,
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    Some(out)
+}
+
+/// Açılışta başlatma dosyasının içeriği.
+#[cfg(any(target_os = "linux", test))]
+fn autostart_entry(exe: &str) -> Option<String> {
+    Some(format!(
+        "[Desktop Entry]\nType=Application\nName=PC Aquarium\nComment=Every running program is a fish\nComment[tr]=Çalışan her program bir balık\nExec={} --wallpaper\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exec_quote(exe)?
+    ))
+}
+
+/// Dosya var ve (masaüstünün ayarlarından) kapatılmamış mı?
+#[cfg(any(target_os = "linux", test))]
+fn autostart_entry_active(text: &str) -> bool {
+    !text.lines().any(|l| matches!(l.trim(), "Hidden=true" | "X-GNOME-Autostart-enabled=false"))
+}
+
+#[cfg(target_os = "linux")]
+pub fn autostart_enabled() -> bool {
+    autostart_path().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|text| autostart_entry_active(&text))
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let path = autostart_path().ok_or_else(|| super::tr("Ev klasörü bulunamadı", "Could not find the home directory").to_string())?;
+    if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let entry = autostart_entry(&exe.display().to_string()).ok_or_else(|| super::tr("Programın yolu açılış dosyasına yazılamıyor", "The program's path cannot be written to the autostart file").to_string())?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, entry).map_err(|e| e.to_string())
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn autostart_enabled() -> bool {
     false
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn set_autostart(_on: bool) -> Result<(), String> {
-    Err(super::tr("yalnızca Windows ve macOS'ta", "Windows and macOS only").to_string())
+    Err(super::tr("bu işletim sisteminde yok", "not available on this operating system").to_string())
 }
 
 #[cfg(test)]
@@ -311,6 +385,26 @@ mod tests {
         assert_eq!(Settings::parse("labels\ntime=99\npanel=yes\nlang=xx\nscreen=sol\nunknown=1"), Settings::default());
         // Tanınan satırlar, bozuk satırların yanında da okunur.
         assert_eq!(Settings::parse("çöp\npanel=0\n").panel, false);
+    }
+
+    #[test]
+    fn the_autostart_entry_quotes_the_program_path() {
+        // Olağan bir yol: tırnak içinde, olduğu gibi.
+        let entry = autostart_entry("/home/ayse/Programlar/PC Aquarium/pc-aquarium").unwrap();
+        assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
+        assert!(entry.contains("\nExec=\"/home/ayse/Programlar/PC Aquarium/pc-aquarium\" --wallpaper\n"));
+        assert!(entry.ends_with("\n"));
+        // Özel işaretler: tırnak, dolar ve ters tırnak ikişer ters bölüyle, ters bölünün kendisi dört
+        // ters bölüyle, yüzde iki yüzdeyle yazılır.
+        assert_eq!(exec_quote("/a b/$x`y\"z").as_deref(), Some("\"/a b/\\\\$x\\\\`y\\\\\"z\""));
+        assert_eq!(exec_quote("/c\\d/50%").as_deref(), Some("\"/c\\\\\\\\d/50%%\""));
+        // Satır sonu içeren bir yol yazılamaz.
+        assert_eq!(exec_quote("/a\nb"), None);
+        assert!(autostart_entry("/a\tb").is_none());
+        // Masaüstünün ayarlarından kapatılmış dosya, yok sayılır.
+        assert!(autostart_entry_active(&entry));
+        assert!(!autostart_entry_active(&format!("{entry}Hidden=true\n")));
+        assert!(!autostart_entry_active(&entry.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false")));
     }
 
     #[cfg(target_os = "macos")]

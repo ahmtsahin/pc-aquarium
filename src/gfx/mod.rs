@@ -57,6 +57,8 @@ pub struct Gpu {
 pub fn new_instance() -> wgpu::Instance {
     // Tanılama için `PC_AQUARIUM_BACKEND=dx12` ya da `vulkan` ile tek bir çizim arka ucu seçilebilir.
     // On macOS, `PC_AQUARIUM_BACKEND=metal` selects Metal.
+    // Linux'ta arka uç Vulkan'dır. (OpenGL kullanılamıyor: çizici, çok örnekli derinlik dokusunu
+    // gölgelendiricide okur ve wgpu'nun OpenGL arka ucu böyle bir dokuyu oluşturamıyor.)
     let backends = match std::env::var("PC_AQUARIUM_BACKEND").unwrap_or_default().to_lowercase().as_str() {
         "dx12" => wgpu::Backends::DX12,
         "vulkan" => wgpu::Backends::VULKAN,
@@ -65,7 +67,11 @@ pub fn new_instance() -> wgpu::Instance {
         _ if cfg!(windows) => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
         _ => wgpu::Backends::PRIMARY,
     };
-    wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, ..Default::default() })
+    // Linux'ta wgpu'nun kendi ortam değişkenleri de okunur. `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1`,
+    // Vulkan uyumluluk sınavından geçmemiş sürücüleri de kullanılabilir yapar; wgpu bunları
+    // varsayılan olarak gizler (WSL'de ekran kartına Direct3D 12 üzerinden ulaşan Mesa "dzn" gibi).
+    let flags = if cfg!(target_os = "linux") { wgpu::InstanceFlags::default().with_env() } else { wgpu::InstanceFlags::default() };
+    wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, flags, ..Default::default() })
 }
 
 impl Gpu {
@@ -78,6 +84,8 @@ impl Gpu {
         .ok_or_else(|| {
             if cfg!(target_os = "macos") {
                 crate::sys::tr("Uygun bir ekran kartı bulunamadı (Metal gerekli).", "No suitable graphics card was found (Metal is required).").to_string()
+            } else if cfg!(target_os = "linux") {
+                crate::sys::tr("Uygun bir ekran kartı bulunamadı (Vulkan gerekli; ekran kartının Vulkan sürücüsü kurulu mu?).", "No suitable graphics card was found (Vulkan is required; is the Vulkan driver for your graphics card installed?).").to_string()
             } else {
                 crate::sys::tr("Uygun bir ekran kartı bulunamadı (DirectX 12 ya da Vulkan gerekli).", "No suitable graphics card was found (DirectX 12 or Vulkan is required).").to_string()
             }

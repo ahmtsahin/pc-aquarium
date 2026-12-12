@@ -12,6 +12,17 @@
 //!
 //! On macOS, places the window at `kCGDesktopWindowLevel` (above the system wallpaper
 //! and below desktop icons).
+//!
+//! Linux'ta pencere "masaüstü" türünde bir X11 penceresidir (Wayland oturumlarında XWayland
+//! üstünden): pencere yöneticileri bu türü bütün pencerelerin altındaki masaüstü katmanına koyar.
+//! Simgelerin nerede durduğu masaüstü ortamına göre değişir, yerleşim de ona göre seçilir:
+//!
+//! * Simgeler ayrı ve saydam bir pencerededir (GNOME, Cinnamon, Budgie): akvaryum onun altına
+//!   yerleşir, simgeler üstünde görünür.
+//! * Simgeleri çizen pencere duvar kâğıdını da kendisi çizer (Xfce, KDE Plasma, MATE, LXQt):
+//!   akvaryum onun üstüne gelir ve simgeleri örter.
+//! * Pencere yöneticisi masaüstü türünü tanımıyorsa (i3, dwm) pencere onun yönetimine bırakılmaz,
+//!   bütün pencerelerin en altına konur.
 
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -54,6 +65,15 @@ pub enum Strategy {
     WorkerW,
     /// Progman'ın çocuğu ol, simgelerin hemen altına dizil (katmanlı pencere olarak).
     Progman,
+    /// Linux: masaüstü katmanında, oradaki öteki pencerelerin (simgelerin) üstünde.
+    #[cfg(target_os = "linux")]
+    Above,
+    /// Linux: masaüstü katmanında, saydam simge penceresinin altında.
+    #[cfg(target_os = "linux")]
+    Below,
+    /// Linux: pencere yöneticisine bırakılmadan, bütün pencerelerin en altında.
+    #[cfg(target_os = "linux")]
+    Bottom,
 }
 
 #[cfg(windows)]
@@ -166,6 +186,94 @@ pub fn attach(handle: isize, rect: (i32, i32, i32, i32), _prefer: Option<Strateg
         return Err(super::tr("Pencere masaüstüne yerleştirilemedi.", "Could not place the window on the desktop.").to_string());
     }
     Ok(Attached { strategy: Strategy::WorkerW, nested: false })
+}
+
+/// Linux'ta yerleştirilmiş duvar kâğıdı penceresi.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct Placed {
+    window: u32,
+    rect: (i32, i32, i32, i32),
+    strategy: Strategy,
+}
+
+#[cfg(target_os = "linux")]
+static PLACED: std::sync::Mutex<Option<Placed>> = std::sync::Mutex::new(None);
+/// Son yoklamada basılı duran fare tuşları (bkz. `linux::x11::Pointer`).
+#[cfg(target_os = "linux")]
+static BUTTONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "linux")]
+fn placed(handle: isize) -> Option<Placed> {
+    PLACED.lock().ok().and_then(|p| *p).filter(|p| p.window == handle as u32)
+}
+
+/// Masaüstü simgeleri ayrı ve saydam bir pencerede mi duruyor (bkz. modülün başı)?
+#[cfg(target_os = "linux")]
+fn icons_float_above(desktop: &str) -> bool {
+    desktop.split(':').any(|d| matches!(d.trim().to_lowercase().as_str(), "gnome" | "x-cinnamon" | "cinnamon" | "budgie"))
+}
+
+/// Linux'ta duvar kâğıdının nasıl yerleşeceği: istenen (`--wallpaper-strategy`), yoksa masaüstü
+/// ortamına uygun olan. Pencere açılmadan önce sorulur, çünkü `Bottom` yerleşiminde pencere
+/// baştan pencere yöneticisinin dışında açılır.
+#[cfg(target_os = "linux")]
+pub fn plan(prefer: Option<Strategy>) -> Result<Strategy, String> {
+    use super::linux::x11;
+    if !x11::available() {
+        return Err(super::tr("Duvar kâğıdı modu bu masaüstünde X11 ya da XWayland ister.", "Wallpaper mode needs X11 or XWayland on this desktop.").to_string());
+    }
+    Ok(match prefer {
+        Some(s @ (Strategy::Above | Strategy::Below | Strategy::Bottom)) => s,
+        // Wayland bileştiricileri, pencere yöneticisinin dışında açılan X11 pencerelerini (menüler
+        // gibi) bütün pencerelerin üstünde gösterir: orada "en alta" yerleşim tersine, her şeyi
+        // örterdi. Masaüstü katmanı olmayan bileştiricide (Sway, Hyprland…) duvar kâğıdı açılmaz.
+        _ if !x11::manages_desktop_windows() && x11::is_xwayland() => {
+            return Err(super::tr("Bu Wayland bileştiricisinde X11 pencereleri için masaüstü katmanı yok; duvar kâğıdı modu burada kullanılamıyor.", "This Wayland compositor has no desktop layer for X11 windows; wallpaper mode is not available here.").to_string())
+        }
+        _ if !x11::manages_desktop_windows() => Strategy::Bottom,
+        _ if icons_float_above(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) => Strategy::Below,
+        _ => Strategy::Above,
+    })
+}
+
+/// Linux'ta pencere burada yalnızca hazırlanır; çağıran onu görünür yapar, sonra `settle` ile
+/// yerine koyar.
+#[cfg(target_os = "linux")]
+pub fn attach(handle: isize, rect: (i32, i32, i32, i32), prefer: Option<Strategy>) -> Result<Attached, String> {
+    let strategy = plan(prefer)?;
+    super::linux::x11::prepare_desktop_window(handle as u32)?;
+    if let Ok(mut placed) = PLACED.lock() {
+        *placed = Some(Placed { window: handle as u32, rect, strategy });
+    }
+    Ok(Attached { strategy, nested: false })
+}
+
+/// Görünür yapılan duvar kâğıdı penceresini masaüstündeki yerine ve sırasına koyar.
+#[cfg(target_os = "linux")]
+pub fn settle(handle: isize) {
+    if let Some(p) = placed(handle) {
+        super::linux::x11::place_desktop_window(p.window, p.rect, p.strategy != Strategy::Above);
+    }
+}
+
+/// Saniyede bir çağrılır: pencere masaüstü katmanındaki yerini ve sırasını korur (masaüstü
+/// ortamı kendi masaüstü penceresini sonradan açmış ya da yeniden başlamış olabilir).
+#[cfg(target_os = "linux")]
+pub fn tend(handle: isize) {
+    if let Some(p) = placed(handle) {
+        super::linux::x11::tend_desktop_window(p.window, p.rect, p.strategy != Strategy::Above, p.strategy != Strategy::Bottom);
+    }
+}
+
+/// Linux'ta pencereyi çağıran gizler; burada yalnızca yerleşim unutulur.
+#[cfg(target_os = "linux")]
+pub fn detach(handle: isize) {
+    if let Ok(mut placed) = PLACED.lock() {
+        if placed.is_some_and(|p| p.window == handle as u32) {
+            *placed = None;
+        }
+    }
 }
 
 /// Pencereyi masaüstü katmanından hemen ayırır. Pencerenin yok edilmesi olay döngüsüne
@@ -306,6 +414,27 @@ pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
     (ok != 0).then(|| (x.round() as i32, y.round() as i32))
 }
 
+/// Linux'ta fareyi pencere kendisi alır. Yoklama yalnızca akvaryum saydam simge penceresinin
+/// altındayken gerekir: imleç o pencerenin (masaüstünün) üstündeyse yeri buradan okunur.
+#[cfg(target_os = "linux")]
+pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
+    use super::linux::x11::{self, Over};
+    let placed = placed(own).filter(|p| p.strategy == Strategy::Below)?;
+    let pointer = x11::pointer(placed.window)?;
+    BUTTONS.store(pointer.buttons as u32, std::sync::atomic::Ordering::Relaxed);
+    (pointer.over == Over::Desktop).then(|| (pointer.x - placed.rect.0, pointer.y - placed.rect.1))
+}
+
+#[cfg(target_os = "linux")]
+pub fn feed_button_down() -> bool {
+    BUTTONS.load(std::sync::atomic::Ordering::Relaxed) & 1 != 0
+}
+
+#[cfg(target_os = "linux")]
+pub fn startle_button_down() -> bool {
+    BUTTONS.load(std::sync::atomic::Ordering::Relaxed) & 2 != 0
+}
+
 #[cfg(windows)]
 pub fn feed_button_down() -> bool {
     // VK_LBUTTON = 1; en üst bit tuşun şu an basılı olduğunu gösterir.
@@ -335,7 +464,7 @@ pub fn startle_button_down() -> bool {
 }
 
 /// Bir pencere (sol, üst, sağ, alt) bir ekranı (x, y, genişlik, yükseklik) neredeyse tümüyle kaplıyor mu?
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn covers(win: (i32, i32, i32, i32), screen: (i32, i32, i32, i32)) -> bool {
     let w = (win.2.min(screen.0 + screen.2) - win.0.max(screen.0)).max(0) as f32;
     let h = (win.3.min(screen.1 + screen.3) - win.1.max(screen.1)).max(0) as f32;
@@ -406,6 +535,14 @@ pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool
     flags.into_iter().map(|f| f != 0).collect()
 }
 
+/// Linux: pencere yöneticisinin bildirdiği pencerelere bakılır. Wayland oturumunda yalnızca
+/// XWayland üstünden çalışan pencereler görünür; ötekiler için ekranın kaplı olduğu anlaşılamaz.
+#[cfg(target_os = "linux")]
+pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
+    let windows = super::linux::x11::covering_windows(own as u32);
+    screens.iter().map(|s| windows.iter().any(|w| covers(*w, *s))).collect()
+}
+
 /// Akvaryumun göründüğü ekranların hepsi kaplıysa masaüstü görünmüyordur. Akvaryum iki ekrana
 /// yayılmışken biri açıkta kalıyorsa görünüyor sayılır.
 pub fn desktop_covered(own: isize, screens: &[(i32, i32, i32, i32)]) -> bool {
@@ -434,6 +571,17 @@ pub fn describe(handle: isize) -> String {
 pub fn describe(handle: isize) -> String {
     let wid = unsafe { super::macos_ffi::pa_window_number(handle as *mut std::ffi::c_void) };
     format!("NSWindow#{wid} (kCGDesktopWindowLevel)")
+}
+
+#[cfg(target_os = "linux")]
+pub fn describe(handle: isize) -> String {
+    super::linux::x11::describe(handle as u32)
+}
+
+/// Öz sınama (Linux): ekranın o bölgesinde o an ne göründüğü.
+#[cfg(target_os = "linux")]
+pub fn capture_region(_root: isize, region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
+    super::linux::x11::capture(region)
 }
 
 /// Öz sınama: bir üst düzey pencereyi (masaüstü katmanını) Windows'a çizdirir ve istenen
@@ -494,7 +642,7 @@ pub fn capture_region(root: isize, region: (i32, i32, i32, i32)) -> Option<(u32,
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn capture_region(_root: isize, _region: (i32, i32, i32, i32)) -> Option<(u32, u32, Vec<u8>)> {
     None
 }
@@ -528,6 +676,19 @@ mod tests {
         // İki ekrana yayılmış dev pencere ikisini de kaplar.
         assert!(covers((0, 0, 3840, 1084), screen) && covers((0, 0, 3840, 1084), (0, 0, 1920, 1080)));
         assert!(!covers((0, 0, 100, 100), (0, 0, 0, 0)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_aquarium_goes_under_the_icons_only_where_they_float() {
+        // Simgeleri ayrı, saydam bir pencerede tutan masaüstleri.
+        for desktop in ["GNOME", "ubuntu:GNOME", "X-Cinnamon", "Budgie:GNOME", "pop:GNOME"] {
+            assert!(icons_float_above(desktop), "{desktop}");
+        }
+        // Simgeleri duvar kâğıdıyla birlikte çizenler ve simgesiz pencere yöneticileri.
+        for desktop in ["KDE", "XFCE", "MATE", "LXQt", "i3", "sway", "Hyprland", ""] {
+            assert!(!icons_float_above(desktop), "{desktop}");
+        }
     }
 
     #[test]
