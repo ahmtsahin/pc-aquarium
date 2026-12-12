@@ -13,7 +13,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/made%20with-Rust-CE422B?logo=rust&logoColor=white" alt="Made with Rust">
   <img src="https://img.shields.io/badge/renderer-wgpu%20(Vulkan%20%2F%20DX12%20%2F%20Metal)-1F6FEB" alt="Rendered with wgpu">
-  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20macOS-0078D4" alt="Windows 10, 11 and macOS">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20macOS%20%7C%20Linux-0078D4" alt="Windows 10 and 11, macOS and Linux">
   <img src="https://img.shields.io/badge/single%20exe-13%20MB-2EA043" alt="A single 13 MB exe">
   <img src="https://img.shields.io/badge/network-nothing%20leaves%20your%20PC-2EA043" alt="Nothing leaves your PC">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2EA043" alt="MIT license"></a>
@@ -72,6 +72,11 @@ Its memory is the sum of their private working sets / physical footprints, match
 Activity Monitor. The biggest programs, and anything you have just opened, get a fish of their own; the
 small fry join the sardine school. The 2 GB rule follows a program while it runs: above 2 GB it
 turns into a whale, and below 1.6 GB it turns back into what it was.
+
+On Linux a program is the file its processes run, so a browser and all its helpers are one fish
+there too. Its memory is the number GNOME System Monitor shows (resident minus shared). Background
+services (systemd units) are the sardines that `svchost` instances are on Windows, and the desktop
+shell, the session and the file manager are the groupers.
 
 </details>
 
@@ -146,6 +151,8 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 - **Window, fullscreen or screensaver.** Copy the file as `pc-aquarium.scr`, right click it and
   choose Install.
 - **A tray / menu bar icon** holds every setting, including starting as wallpaper at login.
+- **On Linux** it lives in the desktop layer of your window manager; what that means on each
+  desktop is in the [Linux](#linux) section.
 - **Smooth by design.** The 30 FPS wallpaper is locked to your display's refresh, so slow
   swimmers glide instead of stuttering.
 
@@ -187,13 +194,33 @@ Numbers, country names and the names of system programs follow the language too.
 ## Download
 
 Download the Windows zip from the [latest release](../../releases/latest), unzip it and double click
-`pc-aquarium.exe`. There is nothing to install. For macOS, [build it from source](#build-from-source) for now.
+`pc-aquarium.exe`. There is nothing to install. For macOS and Linux, [build it from source](#build-from-source) for now.
 
-- **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12) or macOS 12+ (Metal).
+- **Requires** Windows 10 or 11 (64-bit, Vulkan or DirectX 12), macOS 12+ (Metal), or Linux with a
+  Vulkan graphics driver (X11 or Wayland).
 - **Unzip it first.** It also runs straight from inside the zip, but "start with Windows" would
   then remember a temporary folder.
 - The exe is not code-signed, so Windows SmartScreen may ask once. Choose **More info**, then
   **Run anyway**. You can also [build it yourself](#build-from-source).
+
+## Linux
+
+Linux support is new. It was written and tested on Ubuntu 26.04 without a Linux desktop at hand:
+in headless X11 sessions (Openbox, i3 and no window manager, with the Xfce panel as the tray), in
+a headless Weston session, and under Mutter, the window manager of GNOME. What the table says about
+other desktops is how they are expected to behave; reports from real desktops are welcome.
+
+| | |
+|---|---|
+| **Window and fullscreen** | Native on Wayland and on X11. |
+| **Live wallpaper** | A window of the "desktop" type, which window managers keep under every other window. It is an X11 window; in a Wayland session it goes through XWayland, and the app restarts itself when you switch between wallpaper and window, so that each one uses the right system. |
+| **Desktop icons** | On GNOME (with a desktop icons extension, as Ubuntu has), Cinnamon and Budgie the icons are a layer of their own and stay visible above the aquarium. On KDE Plasma, Xfce, MATE and LXQt the desktop draws its icons and its wallpaper in one window, so the aquarium goes on top of it and covers the icons (not tried on those yet). |
+| **Tiling window managers** | Where the window manager has no desktop layer (i3, dwm) the aquarium is put at the very bottom, outside its management. Wayland compositors without such a layer for X11 windows (Sway, Hyprland) cannot show it as a wallpaper; there it runs as a window or fullscreen. |
+| **Tray icon** | A StatusNotifierItem, shown by KDE Plasma, Xfce, Cinnamon, MATE, LXQt, Budgie, Waybar, and by GNOME with the AppIndicator extension (Ubuntu has it out of the box). Where there is no tray, the wallpaper takes the keyboard instead: click the desktop, then press <kbd>W</kbd> for a window or <kbd>Q</kbd> to quit. |
+| **Mouse as a wallpaper** | Clicks and hovering work wherever the pointer reaches the aquarium. Under GNOME's desktop icons on Wayland it does not: the icon layer takes the pointer. |
+| **Programs and connections** | Read from `/proc`. Connections are shown for your own programs; attributing those of other users' services needs root, as it does for `ss -p`. |
+| **Frame pacing** | The 30 FPS wallpaper is paced by a timer, not locked to the display refresh. The drop to 2 FPS when windows cover the screen only sees X11 windows. |
+| **Graphics** | Vulkan. Without a graphics driver for it (virtual machines, WSL) it falls back to software rendering, at about two frames per second. WSL reaches the graphics card through Mesa's Direct3D 12 driver (`dzn`), which Ubuntu's Mesa is built without. With that driver built from source, set `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1`: drivers that have not passed the Vulkan conformance tests stay hidden otherwise. |
 
 ## Controls
 
@@ -214,7 +241,7 @@ Download the Windows zip from the [latest release](../../releases/latest), unzip
 right click opens the desktop's own menu, so there middle click (or <kbd>Option</kbd>+click on macOS) startles.
 
 In wallpaper mode the window gets no keyboard, so everything is in the menu of **the fish icon
-in the notification area / menu bar**: wallpaper mode, fullscreen, screen, panel, labels, time of day, demo
+in the notification area / menu bar / system tray**: wallpaper mode, fullscreen, screen, panel, labels, time of day, demo
 data, screenshot, language, autostart at login, quit.
 
 <details>
@@ -233,7 +260,7 @@ data, screenshot, language, autostart at login, quit.
 | `--hour 0-24` | Fix the time of day |
 | `--fps N` | Frame cap (30 by default as wallpaper), snapped to a divisor of the refresh rate |
 | `--scale 0.3-1` | Scene render scale; lower it on slow graphics cards |
-| `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your Windows display language by default |
+| `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your system's display language by default |
 | `--shot file.png` | Render one frame without opening a window (`--size 1920x1080`, `--warm seconds`) |
 | `/s` | Run as a screensaver |
 
@@ -249,9 +276,10 @@ data, screenshot, language, autostart at login, quit.
   ever sent anywhere to be resolved. Behind content delivery networks the table gives the country
   the address is registered in, not where the server really sits.
 - It writes only what you ask for: your settings in `%APPDATA%\PC Aquarium\settings.txt`
-  (Windows) or `~/Library/Application Support/PC Aquarium/settings.txt` (macOS), screenshots when
-  you press <kbd>S</kbd>, and one Registry value (Windows) or LaunchAgent plist (macOS) if you
-  turn on autostart at login.
+  (Windows), `~/Library/Application Support/PC Aquarium/settings.txt` (macOS) or
+  `~/.config/pc-aquarium/settings.txt` (Linux), screenshots when you press <kbd>S</kbd>, and one
+  Registry value (Windows), LaunchAgent plist (macOS) or autostart entry
+  (`~/.config/autostart/pc-aquarium.desktop`, Linux) if you turn on autostart at login.
 
 ## Built with Rust
 
@@ -261,16 +289,16 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 14,700 lines, plus ~900 lines of Objective-C (`src/sys/macos.m`) and ~970 lines of WGSL shaders |
+| **Language** | Rust, about 18,000 lines (2,400 of them the Linux layer), plus ~900 lines of Objective-C (`src/sys/macos.m`) and ~970 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
-| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), an embedded binary-search table for countries |
-| **OS integration** | [`windows-sys`](https://crates.io/crates/windows-sys) on Windows; Cocoa, CoreGraphics, CoreVideo (`CVDisplayLink`), and `libproc` on macOS |
+| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), `/proc` on Linux (processes, memory from `statm`, the kernel's TCP table), an embedded binary-search table for countries |
+| **OS integration** | [`windows-sys`](https://crates.io/crates/windows-sys) on Windows; Cocoa, CoreGraphics, CoreVideo (`CVDisplayLink`), and `libproc` on macOS; [`x11rb`](https://crates.io/crates/x11rb) for the desktop layer and a small hand-written D-Bus client for the tray icon on Linux |
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 55 unit tests, from fish behaviour to the tray menu |
+| **Tests** | 60 unit tests on Windows and 76 on Linux, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 
@@ -313,27 +341,31 @@ src/
 ├── flags.rs         the flags, drawn in code
 ├── lang.rs          the eight interface languages and their translation table
 └── sys/             processes, connections, countries, settings, tray icon,
-                     wallpaper layer, screens, refresh-locked timing
+    │                wallpaper layer, screens, refresh-locked timing
+    └── linux/       the Linux layer: /proc, the X11 desktop layer, the D-Bus tray icon
 tools/make_media.py  renders the pictures and clips on this page
 tools/release.ps1    builds the Windows exe for publishing, without local paths in it
 tools/bundle_macos.sh builds and signs PC Aquarium.app for macOS without local paths in it
+tools/package_linux.sh builds the Linux program without local paths in it and packs it
 ```
 
-Comments in the core Rust modules are in Turkish; macOS additions are in English. Error messages and command line output are in English
+Comments in the core Rust modules and the Linux layer are in Turkish; macOS additions are in English. Error messages and command line output are in English
 (and Turkish); everything you see in the aquarium itself comes in all eight languages.
 
 </details>
 
 ## Build from source
 
-You need [Rust](https://rustup.rs) (with the MSVC toolchain on Windows, or Xcode Command Line Tools on macOS).
+You need [Rust](https://rustup.rs) (with the MSVC toolchain on Windows, Xcode Command Line Tools on
+macOS, or a C compiler and linker on Linux: `sudo apt install build-essential` on Debian and
+Ubuntu, `sudo dnf install gcc` on Fedora).
 
 ```
 cargo build --release
 cargo test
 ```
 
-The exe appears in `target\release\pc-aquarium.exe`.
+The exe appears in `target\release\pc-aquarium.exe` (`target/release/pc-aquarium` on macOS and Linux).
 
 A plain release build carries the paths of your home and project folders inside the exe (they are
 part of the libraries' error messages). To build the file you publish without them:
@@ -350,6 +382,27 @@ remapped out) using:
 ```
 
 which outputs `target/release/PC Aquarium.app`.
+
+On Linux the build needs no development packages: the X11, Wayland and Vulkan libraries are
+loaded when the program runs. What has to be installed to run it is a Vulkan driver for your
+graphics card (`mesa-vulkan-drivers` on Debian and Ubuntu, or the NVIDIA driver) and, on X11,
+`libxkbcommon-x11`. To build the program without local paths in it and pack it with a desktop
+entry and its icon:
+
+```
+./tools/package_linux.sh
+```
+
+which outputs `target/release/pc-aquarium-<version>-linux-x86_64.tar.gz`. A Linux build only runs
+on distributions whose C library is at least as new as the one it was built with; for that reason
+the CI workflow has a job (started by hand) that builds the package on Ubuntu 22.04. To add the
+unpacked program to the application menu:
+
+```
+install -Dm755 pc-aquarium ~/.local/bin/pc-aquarium
+install -Dm644 pc-aquarium.desktop ~/.local/share/applications/pc-aquarium.desktop
+install -Dm644 pc-aquarium.png ~/.local/share/icons/hicolor/256x256/apps/pc-aquarium.png
+```
 
 Every picture and clip on this page is rendered by the program itself, with demo data. To make
 them again (needs Python with Pillow and NumPy, and ffmpeg):
@@ -391,6 +444,10 @@ Measured on Apple M2 (Metal) at 1920×1080:
 - The fish and the scenery are generated by code. They look good from the couch, not under a
   microscope.
 - Across several monitors the frame timing follows the main display.
+- On Linux it has run in headless test sessions only (see [Linux](#linux)). With a graphics card it
+  was measured in WSL alone, on the Radeon 780M through Mesa's Direct3D 12 driver, at 1920×1080:
+  30 frames per second as a wallpaper and about 70 in a window with a hundred fish. There are no
+  measurements from a Linux desktop yet.
 
 ## Credits
 

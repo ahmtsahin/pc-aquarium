@@ -5,7 +5,7 @@
 **Bilgisayarının akvaryumu.** Çalışan her program bir balıktır: bellek kullanımı balığın boyunu,
 işlemci kullanımı yüzme hızını belirler. Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan
 baloncuklar olarak yüzeye çıkar. Rust ile yazılmıştır; pencere, tam ekran, ekran koruyucu
-ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır (Windows ve macOS).
+ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır (Windows, macOS ve Linux).
 
 ![Gündüz](media/day.jpg)
 
@@ -28,12 +28,16 @@ macOS'ta `.app` paketlerinin yardımcı süreçleri ana uygulamanın altında bi
 Balığın belleği bu süreçlerin özel çalışma kümelerinin (macOS'ta fiziksel ayak izinin) toplamıdır;
 yani Görev Yöneticisi'nin ya da Etkinlik Monitörü'nün "Bellek" sütununda gösterdiği sayıdır. Çalışırken belleği 2 GB'ı aşan program olduğu yerde balinaya dönüşür;
 1,6 GB'ın altına inince eski türüne döner.
+Linux'ta program, süreçlerinin çalıştırdığı dosyadır: tarayıcı ve bütün yardımcıları orada da tek
+balıktır. Belleği, GNOME Sistem İzleyicisi'nin gösterdiği sayıdır (bellekte duran eksi paylaşılan).
+Arka plan hizmetleri (systemd birimleri) Windows'taki `svchost` kopyalarının yerini tutar ve sardalya
+sürüsüne katılır; masaüstü kabuğu, oturum ve dosya yöneticisi orfozdur.
 Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Küçük balıklar köpekbalığından kaçar.
 
 ## Kullanım
 
 [Son sürümün](../../releases/latest) zip dosyasını indir (Windows), aç ve `pc-aquarium.exe` dosyasına çift tıkla;
-kurulum yok. macOS için şimdilik [kaynak koddan derleyin](#derleme). (Zip'i açmadan da çalışır, ama o zaman "Windows açılınca başlat" seçeneği geçici bir
+kurulum yok. macOS ve Linux için şimdilik [kaynak koddan derleyin](#derleme). (Zip'i açmadan da çalışır, ama o zaman "Windows açılınca başlat" seçeneği geçici bir
 klasörü hatırlar.) Balığın üstüne gelince programın bellek, işlemci ve bağlantı
 bilgisi görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürkütür.
 
@@ -54,10 +58,43 @@ Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantıların
 (sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
 akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
 
-Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki / menü çubuğundaki balık simgesinin**
+Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim alanındaki / menü çubuğundaki / sistem tepsisindeki balık simgesinin**
 menüsündedir. Açılışta duvar kâğıdı olarak başlatma seçeneği de oradadır (programın o anki
 konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar; sağ tık
 masaüstünün kendi menüsünü açtığı için bu modda balıkları **orta tık** (macOS'ta **Option+tık** da) ürkütür.
+
+### Linux
+
+Linux desteği yenidir. Ubuntu 26.04 üzerinde, elde bir Linux masaüstü olmadan yazıldı ve sınandı:
+ekransız X11 oturumlarında (Openbox, i3 ve pencere yöneticisiz; tepsi olarak Xfce paneli), ekransız
+bir Weston oturumunda ve GNOME'un pencere yöneticisi Mutter altında. Aşağıda öteki masaüstleri için
+yazılanlar beklenen davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidir.
+
+- **Pencere ve tam ekran:** Wayland'de de X11'de de doğrudan çalışır.
+- **Duvar kâğıdı:** pencere yöneticilerinin bütün pencerelerin altında tuttuğu "masaüstü" türünde
+  bir penceredir. Bir X11 penceresidir; Wayland oturumunda XWayland üstünden açılır ve duvar kâğıdı
+  ile pencere arasında geçerken uygulama kendini yeniden başlatır.
+- **Masaüstü simgeleri:** GNOME (Ubuntu'daki gibi bir simge eklentisiyle), Cinnamon ve Budgie'de
+  simgeler ayrı bir katmandır ve akvaryumun üstünde görünür kalır. KDE Plasma, Xfce, MATE ve LXQt'de
+  masaüstü, simgeleri ve duvar kâğıdını tek pencerede çizer: akvaryum onun üstüne gelir ve simgeleri
+  örter (bu masaüstlerinde henüz denenmedi).
+- **Döşemeli pencere yöneticileri:** masaüstü katmanı olmayanlarda (i3, dwm) akvaryum, yönetimin
+  dışında, en alta konur. X11 pencereleri için böyle bir katmanı olmayan Wayland bileştiricilerinde
+  (Sway, Hyprland) duvar kâğıdı olarak gösterilemez; orada pencere ya da tam ekran çalışır.
+- **Tepsi simgesi:** KDE Plasma, Xfce, Cinnamon, MATE, LXQt, Budgie, Waybar ve AppIndicator
+  eklentili GNOME (Ubuntu'da hazır gelir) gösterir. Tepsi yoksa duvar kâğıdı klavyeyi alır:
+  masaüstüne tıkla, sonra pencere için `W`, çıkış için `Q`.
+- **Fare:** imlecin akvaryuma ulaştığı her yerde tıklama ve üstüne gelme çalışır. Wayland'de GNOME'un
+  masaüstü simgeleri katmanının altındayken çalışmaz: imleci o katman alır.
+- **Programlar ve bağlantılar:** `/proc`'tan okunur. Bağlantılar kendi programların için gösterilir;
+  başka kullanıcıların hizmetlerininkini bir programa bağlamak (`ss -p`'de olduğu gibi) yönetici ister.
+- **Kare zamanlaması:** 30 karelik duvar kâğıdı zamanlayıcıyla tutulur, ekranın yenilemesine
+  kilitlenmez. Ekran pencerelerle kaplıyken 2 kareye düşme, yalnızca X11 pencerelerini görür.
+- **Ekran kartı:** Vulkan. Vulkan sürücüsü olmayan yerde (sanal makine, WSL) yazılımla çizer:
+  saniyede yaklaşık iki kare. WSL ekran kartına Mesa'nın Direct3D 12 sürücüsüyle (`dzn`) ulaşır;
+  Ubuntu'nun Mesa'sında bu sürücü yoktur. Sürücü kaynaktan derlendiğinde program
+  `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1` ile başlatılır: Vulkan uyumluluk sınavından
+  geçmemiş sürücüler yoksa gizli kalır.
 
 ### Birden çok ekran
 
@@ -86,14 +123,14 @@ gündüzden geceye döner.
 | `--hour 0-24` | Günün saatini sabitler |
 | `--fps N` | Kare sınırı (duvar kâğıdında varsayılan 30); ekranın yenileme hızının tam bölenine oturtulur |
 | `--scale 0.3-1` | Sahne çizim ölçeği; yavaş ekran kartlarında düşür (yetişemezse kendisi de düşürür) |
-| `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse Windows'un görüntüleme dili |
+| `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse sistemin görüntüleme dili |
 | `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
 | `/s` | Ekran koruyucu: dosyayı `pc-aquarium.scr` adıyla kopyalayıp sağ tık → Yükle |
 
 ## Dil
 
 Arayüz sekiz dildedir: İngilizce, Türkçe, Almanca, Fransızca, İspanyolca, İtalyanca, Portekizce ve
-Rusça. Windows'un görüntüleme dili bunlardan biriyse o dilde, değilse İngilizce açılır. Panel,
+Rusça. Sistemin görüntüleme dili bunlardan biriyse o dilde, değilse İngilizce açılır. Panel,
 bilgi kartları, bildirimler, simge menüsü, ülke adları ve Windows'un kendi programlarının adları
 seçili dilde yazılır; sayılar da dile uyar (`2,70 GB` / `2.70 GB`).
 
@@ -101,7 +138,7 @@ seçili dilde yazılır; sayılar da dile uyar (`2,70 GB` / `2.70 GB`).
 
 Dil çalışırken de değiştirilebilir: `G` tuşu sıradaki dile geçer; simge
 menüsündeki **Dil** alt menüsünde bütün diller ve sistemin dili seçeneği vardır. Seçim hatırlanır
-(Windows'ta `%APPDATA%\PC Aquarium\settings.txt`, macOS'ta `~/Library/Application Support/PC Aquarium/settings.txt`). Yalnızca tek çalıştırma için `--lang de` gibi bir seçenek
+(Windows'ta `%APPDATA%\PC Aquarium\settings.txt`, macOS'ta `~/Library/Application Support/PC Aquarium/settings.txt`, Linux'ta `~/.config/pc-aquarium/settings.txt`). Yalnızca tek çalıştırma için `--lang de` gibi bir seçenek
 kullanılabilir (`en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`).
 
 Hata iletileri ve komut satırı çıktıları Türkçede Türkçe, öteki dillerde İngilizcedir.
@@ -115,7 +152,9 @@ Google) tablo, sunucunun gerçek yerini değil adresin kayıtlı olduğu ülkeyi
 
 ## Derleme
 
-Rust gerekir (Windows'ta MSVC araç zinciri, macOS'ta Xcode Command Line Tools):
+Rust gerekir (Windows'ta MSVC araç zinciri, macOS'ta Xcode Command Line Tools, Linux'ta bir C
+derleyicisi ve bağlayıcısı: Debian ve Ubuntu'da `sudo apt install build-essential`, Fedora'da
+`sudo dnf install gcc`):
 
 ```
 cargo build --release
@@ -133,6 +172,26 @@ macOS'ta imzalı `PC Aquarium.app` paketini yerel yollar olmadan oluşturmak iç
 
 ```
 ./tools/bundle_macos.sh
+```
+
+Linux'ta derleme için geliştirme paketi gerekmez: X11, Wayland ve Vulkan kitaplıkları program
+çalışırken yüklenir. Çalıştırmak için ekran kartının Vulkan sürücüsü (Debian ve Ubuntu'da
+`mesa-vulkan-drivers` ya da NVIDIA sürücüsü) ve X11'de `libxkbcommon-x11` kurulu olmalıdır. Programı
+yerel yollar olmadan derleyip başlatıcı dosyası ve simgesiyle paketlemek için:
+
+```
+./tools/package_linux.sh
+```
+
+Çıktı `target/release/pc-aquarium-<sürüm>-linux-x86_64.tar.gz` dosyasıdır. Linux'ta derlenen dosya,
+C kitaplığı derlendiği makineninki kadar yeni olan dağıtımlarda çalışır; bu yüzden CI iş akışında
+paketi Ubuntu 22.04'te derleyen (elle başlatılan) bir iş vardır. Açılan programı uygulama menüsüne
+eklemek için:
+
+```
+install -Dm755 pc-aquarium ~/.local/bin/pc-aquarium
+install -Dm644 pc-aquarium.desktop ~/.local/share/applications/pc-aquarium.desktop
+install -Dm644 pc-aquarium.png ~/.local/share/icons/hicolor/256x256/apps/pc-aquarium.png
 ```
 
 Ülke tablosunu yenilemek için DB-IP'nin "IP to Country Lite" CSV dosyasını indirip:
@@ -159,6 +218,10 @@ Apple M2 (Metal, 1920×1080) üzerinde duvar kâğıdı görünürken (`CVDispla
   boyunca gösterilir (yalnızca zamanlayıcıyla sınırlansaydı bazı kareler bir, bazıları üç yenileme
   görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
   sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare).
+- Linux'ta yalnızca ekransız sınama oturumlarında çalıştırıldı (bkz. [Linux](#linux)). Ekran kartıyla
+  yalnızca WSL'de, Radeon 780M üzerinde Mesa'nın Direct3D 12 sürücüsüyle ölçüldü (1920×1080): duvar
+  kâğıdında saniyede 30 kare, yüz balıklı pencerede yaklaşık 70 kare. Bir Linux masaüstünden ölçüm
+  henüz yok.
 - Windows 10/11 ve macOS (Apple Silicon / Metal) desteklenir. Duvar kâğıdı modu Windows 11 (derleme 26300) ve macOS üzerinde denendi;
   Windows 10'un eski masaüstü katmanı düzeni de kodda desteklenir ama denenmedi.
 - Balıklar ve sahne kodla üretilir (hazır model ya da doku yok); yakın çekimde fotoğraf gerçekliğinde değildir.
