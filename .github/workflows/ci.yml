@@ -13,9 +13,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked
       - run: cargo test --locked
+
+  # The Linux download. Built on the oldest supported Ubuntu so that it also runs on newer
+  # distributions; started by hand ("Run workflow") when a release is being prepared.
+  linux-package:
+    name: Linux package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./tools/package_linux.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-aquarium-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
