@@ -140,7 +140,13 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 
 - **CPU load is the current.** The harder your processor works, the stronger the water moves.
 - **Memory pressure clouds the water.** As RAM fills up, the tank gets murkier.
-- **A system panel** shows CPU, memory, process and connection counts, and the busiest countries.
+- **The system panel** shows CPU, memory, network speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
+- **One jellyfish represents the GPU** on Windows when performance counters are available.
+  Its bell pulses faster under load and fills with pink light as dedicated video memory fills up.
+  Hover it to see the five most active programs and highlight their fish. Each program and the
+  whole card report their busiest engine, so the percentages need not add up. With multiple GPUs,
+  the aquarium follows the hardware adapter with the most dedicated memory. Try it anywhere with
+  `--demo`.
 - **Little notices** tell you which program just joined the tank and which one swam away.
 
 ### Lives on your desktop
@@ -188,8 +194,8 @@ Numbers, country names and the names of system programs follow the language too.
   on this page was made that way.
 - Press <kbd>S</kbd> to save a clean screenshot to `Pictures\PC Aquarium`.
 - Your choices are remembered between runs.
-- If the graphics card cannot keep up it lowers its own render resolution, and it restarts
-  itself after a driver reset.
+- The scene keeps its resolution when the frame rate drops. The aquarium restarts itself
+  after a driver reset.
 
 ## Download
 
@@ -266,8 +272,8 @@ data, screenshot, language, autostart at login, quit.
 | `--demo` | Use sample data instead of your real programs |
 | `--labels big\|all\|off`, `--no-panel` | Labels and panel |
 | `--hour 0-24` | Fix the time of day |
-| `--fps N` | Frame cap (30 by default as wallpaper), snapped to a divisor of the refresh rate |
-| `--scale 0.3-1` | Scene render scale; lower it on slow graphics cards |
+| `--fps N` | Override the automatic frame cap. Windowed and fullscreen modes target 60 FPS during interaction and 30 FPS after 3 seconds of inactivity. Wallpaper and screensaver modes default to 30 FPS. The cap follows the display refresh rate where possible. |
+| `--scale 0.3-1` | Set a fixed scene scale. The default depends on window size. Use `--scale 1` for full resolution even on large displays. |
 | `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your system's display language by default |
 | `--shot file.png` | Render one frame without opening a window (`--size 1920x1080`, `--warm seconds`) |
 | `/s` | Run as a screensaver |

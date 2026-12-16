@@ -19,7 +19,8 @@ const SNOW_COUNT: u32 = 1600;
 pub struct BubbleInstance {
     /// xyz = konum, w = yarıçap
     pub pos_r: [f32; 4],
-    /// bayrak hücresi (-1 yok), saydamlık, faz, tür (0 baloncuk, 1 yem)
+    /// Bayrak hücresi, saydamlık, faz, tür (0 baloncuk, 1 yem).
+    /// Denizanası için vurgu, bellek oranı, faz, tür (2).
     pub par: [f32; 4],
 }
 
@@ -236,7 +237,7 @@ impl Renderer {
                 fs: Some("fs_background"),
                 buffers: &[],
                 targets: &hdr_opaque,
-                depth: Some(depth_state(false, wgpu::CompareFunction::Always)),
+                depth: Some(depth_state(false, wgpu::CompareFunction::Equal)),
                 samples: SAMPLES,
                 alpha_to_coverage: false,
             },
@@ -539,19 +540,22 @@ impl Renderer {
                 occlusion_query_set: None,
             });
             pass.set_bind_group(0, &self.scene_bg, &[]);
-            pass.set_pipeline(&self.background_pl);
-            pass.draw(0..3, 0..1);
-
+            // Kayaların ve bitkilerin örttüğü kumla arka planı boşuna gölgelendirme.
             pass.set_pipeline(&self.scenery_pl);
             pass.set_vertex_buffer(0, self.scenery_vb.slice(..));
             pass.set_index_buffer(self.scenery_ib.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.scenery_count, 0, 0..1);
+            pass.draw_indexed(self.floor_count..self.scenery_count, 0, 0..1);
+            pass.draw_indexed(0..self.floor_count, 0, 0..1);
 
             self.fish.draw(&mut pass, false);
 
             pass.set_pipeline(&self.surface_pl);
             pass.set_vertex_buffer(0, self.surface_vb.slice(..));
             pass.draw(0..6, 0..1);
+
+            // Derinliği hâlâ 1 olan örneklerde su görünür.
+            pass.set_pipeline(&self.background_pl);
+            pass.draw(0..3, 0..1);
 
             pass.set_pipeline(&self.snow_pl);
             pass.set_vertex_buffer(0, self.snow_vb.slice(..));

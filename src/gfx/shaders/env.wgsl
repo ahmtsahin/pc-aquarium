@@ -75,8 +75,9 @@ fn vs_scenery_shadow(in: SIn) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn fs_scenery(in: SOut) -> @location(0) vec4<f32> {
-    let n1 = textureSample(noise_tex, samp_repeat, in.local.xz * 0.045);
-    let n2 = textureSample(noise_tex, samp_repeat, in.local.xz * 0.37 + vec2<f32>(0.3, 0.7));
+    // Kum dokularını kaya ve mercanlarda okumamak için türevleri dallanmadan önce al.
+    let dx = dpdx(in.local.xz);
+    let dy = dpdy(in.local.xz);
     var n = normalize(in.nrm);
     let mat = in.col.a;
     var albedo = in.col.rgb;
@@ -90,6 +91,8 @@ fn fs_scenery(in: SOut) -> @location(0) vec4<f32> {
     var trans = 0.0;
     if (mat < 0.5) {
         // Kum: akıntının bıraktığı dalgacıklar ve ince tane dokusu.
+        let n1 = textureSampleGrad(noise_tex, samp_repeat, lp.xz * 0.045, dx * 0.045, dy * 0.045);
+        let n2 = textureSampleGrad(noise_tex, samp_repeat, lp.xz * 0.37 + vec2<f32>(0.3, 0.7), dx * 0.37, dy * 0.37);
         let ph = lp.x * 1.9 + lp.z * 0.45 + n1.r * 9.0;
         let ph2 = lp.x * 0.6 - lp.z * 1.4 + n1.g * 7.0;
         albedo = albedo * (0.84 + 0.1 * sin(ph) + 0.06 * sin(ph2) + 0.12 * (n2.g - 0.5));
@@ -104,6 +107,7 @@ fn fs_scenery(in: SOut) -> @location(0) vec4<f32> {
         let algae = smoothstep(0.3, 0.9, n.y) * smoothstep(0.35, 0.65, tri.g);
         albedo = mix(albedo, vec3<f32>(0.11, 0.19, 0.06), algae * 0.75);
     } else if (mat < 2.5) {
+        let n2 = textureSampleGrad(noise_tex, samp_repeat, lp.xz * 0.37 + vec2<f32>(0.3, 0.7), dx * 0.37, dy * 0.37);
         trans = 0.7;
         albedo = albedo * (0.8 + 0.4 * n2.r);
     } else {

@@ -90,6 +90,11 @@ pub struct World {
     pub time: f32,
     pub snapshot: Snapshot,
     pub hovered: Option<u32>,
+    pub jelly_hover: bool,
+    jelly_highlight: f32,
+    jelly_phase: f32,
+    jelly_load: f32,
+    jelly_fill: f32,
     /// Vurgulanan ülke: bu ülkeye bağlantısı olan bütün balıklar parlar (paneldeki bayrak).
     pub highlight: Option<u16>,
     /// Son görüntülerde tür değiştiren programlar: (anahtar, yeni tür). Arayüz okuyup boşaltır.
@@ -112,6 +117,11 @@ pub struct World {
 
 /// Bu kadar bellek kullanan sıradan bir program da balina olur: "balina" en çok yer kaplayandır.
 pub const WHALE_MB: f32 = 2000.0;
+
+// Uçlarda doygunluk: boşta altı, tam yükte üç saniyede bir kasılma.
+fn jelly_angular_speed(load: f32) -> f32 {
+    TAU / 6.0 * (1.0 + smoothstep(0.0, 1.0, load))
+}
 
 /// Çalışırken balinaya dönüşmüş bir program bunun altına inince eski türüne döner. Eşikten
 /// düşüktür ki belleği 2 GB çevresinde oynayan program durmadan tür değiştirmesin.
@@ -192,6 +202,11 @@ impl World {
             time: 0.0,
             snapshot: Snapshot::default(),
             hovered: None,
+            jelly_hover: false,
+            jelly_highlight: 0.0,
+            jelly_phase: 0.0,
+            jelly_load: 0.0,
+            jelly_fill: 0.0,
             highlight: None,
             evolved: Vec::new(),
             species: ALL_SPECIES.iter().map(|id| species(*id)).collect(),
@@ -433,6 +448,17 @@ impl World {
         // Zaman yalnızca salınım evreleri için kullanılır; duyarlık yitmesin diye sarılır.
         self.time = (self.time + dt) % 32768.0;
         let t = self.time;
+        if let Some(gpu) = &self.snapshot.gpu {
+            // Tek bir örnekteki sıçrama ritmi bozmasın. Sayaç eksikse son değeri koru.
+            if let Some(load) = gpu.load {
+                self.jelly_load = lerp(self.jelly_load, load / 100.0, damp(1.0 / 3.0, dt));
+            }
+            if let Some(fill) = gpu.fill() {
+                self.jelly_fill = lerp(self.jelly_fill, fill, damp(1.6, dt));
+            }
+            self.jelly_phase = (self.jelly_phase + dt * jelly_angular_speed(self.jelly_load)) % TAU;
+            self.jelly_highlight = lerp(self.jelly_highlight, if self.jelly_hover { 1.0 } else { 0.0 }, damp(4.0, dt));
+        }
         self.cpu_smooth = lerp(self.cpu_smooth, self.snapshot.cpu_total, damp(0.5, dt));
         if self.snapshot.mem_total_gb > 0.0 {
             self.mem_smooth = lerp(self.mem_smooth, self.snapshot.mem_used_gb / self.snapshot.mem_total_gb, damp(0.5, dt));
@@ -664,7 +690,8 @@ impl World {
             f.roll = lerp(f.roll, (turn * 0.28).clamp(-0.5, 0.5), damp(3.0, dt));
             let scull = 2.2 + 3.5 * (1.0 - (f.speed / max_abs.max(0.1)).min(1.0));
             f.pect += scull * dt;
-            let lit = Some(f.id) == self.hovered || f.glow > 0.0 || self.highlight.map(|c| f.info.countries.iter().any(|x| x.0 == c)).unwrap_or(false);
+            let gpu_lit = self.jelly_hover && self.snapshot.gpu.as_ref().is_some_and(|gpu| gpu.active(&f.info.key));
+            let lit = gpu_lit || Some(f.id) == self.hovered || f.glow > 0.0 || self.highlight.map(|c| f.info.countries.iter().any(|x| x.0 == c)).unwrap_or(false);
             let target_hover = if lit { 1.0 } else { 0.0 };
             f.hover = lerp(f.hover, target_hover, damp(9.0, dt));
 
@@ -893,15 +920,41 @@ impl World {
         lists
     }
 
+    // Balıklardan ayrı tek bir denizanası. Konum çanın merkezidir.
+    pub fn jelly(&self) -> Option<(Vec3, f32)> {
+        self.snapshot.gpu.as_ref()?;
+        let z = 2.1 + 0.4 * (self.time * 0.15).sin();
+        let (w, h) = self.view.half_extent(z);
+        let x = w * (-0.55 + 0.16 * (self.time * 0.12).sin());
+        let y = h * (0.28 + 0.12 * (self.time * 0.26).sin()) - 0.045 * self.jelly_phase.cos();
+        Some((Vec3::new(x, y, z), (h * 0.145).min(w * 0.21)))
+    }
+
+    pub fn over_jelly(&self, cam: &Camera, px: f32, py: f32, w: f32, h: f32) -> bool {
+        let Some((pos, r)) = self.jelly() else { return false };
+        let Some((center, depth)) = cam.project(pos, w, h) else { return false };
+        let radius = r * h / (2.0 * depth * (cam.fov_y * 0.5).tan());
+        let offset = (Vec2::new(px, py) - center) / radius;
+        offset.x.powi(2) + (offset.y / 0.74).powi(2) < 1.0
+            || (0.4..2.0).contains(&offset.y) && offset.x.abs() < 0.56
+    }
+
     pub fn bubble_instances(&self) -> Vec<BubbleInstance> {
-        self.bubbles
+        let mut instances: Vec<_> = self.bubbles
             .iter()
             .map(|b| {
                 let fade_in = smoothstep(0.0, 0.25, b.age);
                 let (r, alpha) = if b.pop > 0.0 { (b.r * (1.0 + 0.5 * b.pop), (1.0 - b.pop).max(0.0)) } else { (b.r * (0.5 + 0.5 * fade_in), 1.0) };
                 BubbleInstance { pos_r: [b.pos.x, b.pos.y, b.pos.z, r], par: [b.cell as f32, alpha, b.phase, if b.kind == BubbleKind::Food { 1.0 } else { 0.0 }] }
             })
-            .collect()
+            .collect();
+        if let Some((pos, r)) = self.jelly() {
+            instances.push(BubbleInstance {
+                pos_r: [pos.x, pos.y, pos.z, r],
+                par: [self.jelly_highlight, self.jelly_fill, self.jelly_phase, 2.0],
+            });
+        }
+        instances
     }
 
     /// Fare imlecinin altındaki balığı bulur (kameraya en yakın olanı).
@@ -943,13 +996,52 @@ mod tests {
     }
 
     fn snapshot(entries: Vec<ProcEntry>) -> Snapshot {
-        Snapshot { entries, cpu_total: 10.0, mem_used_gb: 8.0, mem_total_gb: 16.0, proc_count: 10, conn_count: 0 }
+        Snapshot { entries, cpu_total: 10.0, mem_used_gb: 8.0, mem_total_gb: 16.0, proc_count: 10, conn_count: 0, ..Default::default() }
     }
 
     fn run(world: &mut World, seconds: f32) {
         for _ in 0..(seconds * 30.0) as u32 {
             world.update(1.0 / 30.0, &mut |_| 0);
         }
+    }
+
+    #[test]
+    fn jelly_has_a_bounded_rhythm_and_softens_load_spikes() {
+        let period = |load| TAU / jelly_angular_speed(load);
+        assert!((period(0.0) - 6.0).abs() < 1e-5);
+        assert!((period(1.0) - 3.0).abs() < 1e-5);
+        assert!(period(0.1) > 5.8 && period(0.9) < 3.1);
+        let mut world = World::new(1, 16.0 / 9.0, Vec::new(), Vec3::ZERO);
+        world.snapshot.gpu = Some(crate::sys::GpuStats { load: Some(100.0), ..Default::default() });
+        run(&mut world, 1.5);
+        assert!(period(world.jelly_load) > 4.4);
+        assert_eq!(world.bubble_instances().last().unwrap().par[0], 0.0);
+        let load = world.jelly_load;
+        world.snapshot.gpu.as_mut().unwrap().load = None;
+        world.jelly_hover = true;
+        world.update(1.0 / 30.0, &mut |_| 0);
+        assert_eq!(world.jelly_load, load);
+        assert!(world.jelly_highlight > 0.0 && world.jelly_highlight < 0.15);
+    }
+
+    #[test]
+    fn jelly_is_one_pickable_meter_independent_of_fish() {
+        let mut world = World::new(1, 16.0 / 9.0, Vec::new(), Vec3::ZERO);
+        assert!(world.jelly().is_none());
+        let snap = crate::sys::demo::Demo::new(1).step(1.0);
+        let count = snap.entries.len();
+        world.apply_snapshot(snap);
+        run(&mut world, 3.0);
+        assert_eq!(world.fish.len(), count);
+        assert_eq!(world.bubble_instances().len(), world.bubbles.len() + 1);
+        let cam = Camera::new(16.0 / 9.0, 3.0);
+        let (center, _) = cam.project(world.jelly().unwrap().0, 1280.0, 720.0).unwrap();
+        assert!(world.over_jelly(&cam, center.x, center.y, 1280.0, 720.0));
+        assert!(!world.over_jelly(&cam, 0.0, 0.0, 1280.0, 720.0));
+        assert!((world.jelly_fill - world.snapshot.gpu.as_ref().unwrap().fill().unwrap()).abs() < 0.01);
+        world.snapshot.gpu = None;
+        assert!(!world.over_jelly(&cam, center.x, center.y, 1280.0, 720.0));
+        assert_eq!(world.bubble_instances().len(), world.bubbles.len());
     }
 
     #[test]
