@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Description": "The live wallpaper of the PC Aquarium app. The app switches to it while it runs as a wallpaper.",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "com.pcaquarium.wallpaper",
+        "License": "MIT",
+        "Name": "PC Aquarium",
+        "ServiceTypes": [
+            "Plasma/Wallpaper"
+        ],
+        "Website": "https://github.com/ahmtsahin/pc-aquarium"
+    }
+}

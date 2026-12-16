@@ -3,18 +3,50 @@
 //! * `procfs`: süreçler ve TCP bağlantıları (`/proc`).
 //! * `x11`: ekranlar, masaüstü katmanı, imleç (X11; Wayland oturumlarında XWayland).
 //! * `dbus` ve `tray`: sistem tepsisi simgesi ve menüsü.
+//! * `plasma`: KDE Plasma'da masaüstünün, altındaki akvaryumu gösterecek biçimde saydamlaştırılması.
 //!
-//! Bu dosyada küçük yardımcılar durur: yerel saat, bellek, ileti kutusu, Resimler klasörü ve
-//! sistemin yazı tipi.
+//! Bu dosyada küçük yardımcılar durur: yerel saat, bellek, ileti kutusu, Resimler klasörü,
+//! sistemin yazı tipi ve kapanma sinyalleri.
 
 pub mod dbus;
+pub mod plasma;
 pub mod procfs;
 pub mod tray;
 pub mod x11;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_signal: libc::c_int) {
+    // İkinci sinyal beklemez: olay döngüsü yanıt vermiyorsa süreç yine de sonlanabilmeli.
+    if QUIT.swap(true, Ordering::Relaxed) {
+        unsafe { libc::_exit(130) };
+    }
+}
+
+/// Sürecin sonlandırılması istendiğinde (`kill`, uçbirimde Ctrl+C, oturumun kapanması) hemen ölmek
+/// yerine olağan yoldan kapanılır: duvar kâğıdı modunda masaüstü eski hâline döndürülür.
+/// Sinyal yalnızca not edilir; olay döngüsü `quit_requested` ile sorar.
+pub fn watch_signals() {
+    let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        unsafe {
+            // Yok sayılması istenmiş bir sinyal (`nohup` ile başlatılan süreçte SIGHUP) yok
+            // sayılmayı sürdürür.
+            if libc::signal(signal, handler) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
+    }
+}
+
+pub fn quit_requested() -> bool {
+    QUIT.load(Ordering::Relaxed)
+}
 
 /// Yerel saat: (yıl, ay, gün, saat, dakika, saniye).
 pub fn local_time() -> (u16, u16, u16, u16, u16, u16) {

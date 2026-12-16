@@ -445,13 +445,16 @@ fn parse_args() -> Result<Option<Cli>, String> {
             "--wallpaper-strategy" => {
                 cli.strategy = match value("--wallpaper-strategy")?.to_lowercase().as_str() {
                     "progman" => Some(Strategy::Progman),
-                    // Linux: masaüstü katmanında öteki pencerelerin üstü ya da altı, ya da en alt.
+                    // Linux: masaüstü katmanında öteki pencerelerin üstü ya da altı, en alt, ya da
+                    // Plasma'nın saydamlaştırılan masaüstünün altı.
                     #[cfg(target_os = "linux")]
                     "above" => Some(Strategy::Above),
                     #[cfg(target_os = "linux")]
                     "below" => Some(Strategy::Below),
                     #[cfg(target_os = "linux")]
                     "bottom" => Some(Strategy::Bottom),
+                    #[cfg(target_os = "linux")]
+                    "plasma" => Some(Strategy::Plasma),
                     _ => Some(Strategy::WorkerW),
                 }
             }
@@ -869,6 +872,218 @@ enum UserEvent {
     Vsync,
 }
 
+#[cfg(target_os = "macos")]
+const SPAN_BLIT_WGSL: &str = r#"
+struct Crop {
+    uv_rect: vec4<f32>,
+};
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var src_samp: sampler;
+@group(0) @binding(2) var<uniform> crop: Crop;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    let corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    let p = corners[idx];
+    let uv0 = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    var out: VsOut;
+    out.pos = vec4<f32>(p, 0.0, 1.0);
+    out.uv = crop.uv_rect.xy + uv0 * crop.uv_rect.zw;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return textureSample(src_tex, src_samp, in.uv);
+}
+"#;
+
+#[cfg(target_os = "macos")]
+struct SpanOutput {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    handle: isize,
+    bg: wgpu::BindGroup,
+}
+
+#[cfg(target_os = "macos")]
+struct MacSpan {
+    canvas_view: wgpu::TextureView,
+    canvas_w: u32,
+    canvas_h: u32,
+    canvas_scale: f64,
+    blit_pl: wgpu::RenderPipeline,
+    primary_bg: wgpu::BindGroup,
+    extras: Vec<SpanOutput>,
+}
+
+#[cfg(target_os = "macos")]
+fn surface_config_for(gpu: &gfx::Gpu, surface: &wgpu::Surface<'_>, w: u32, h: u32, view_format: wgpu::TextureFormat) -> Result<wgpu::SurfaceConfiguration, String> {
+    let caps = surface.get_capabilities(&gpu.adapter);
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| *f == view_format)
+        .or_else(|| caps.formats.iter().copied().find(|f| f.add_srgb_suffix() == view_format))
+        .ok_or_else(|| sys::tr("Yeni pencerenin renk biçimi uyuşmuyor.", "The new window's colour format does not match.").to_string())?;
+    Ok(wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: w.max(1),
+        height: h.max(1),
+        present_mode: wgpu::PresentMode::AutoVsync,
+        alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Opaque),
+        view_formats: if format == view_format { vec![] } else { vec![view_format] },
+        desired_maximum_frame_latency: 2,
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl MacSpan {
+    fn new(
+        gpu: &gfx::Gpu,
+        view_format: wgpu::TextureFormat,
+        canvas_w: u32,
+        canvas_h: u32,
+        canvas_scale: f64,
+        span_rect: (i32, i32, i32, i32),
+        parts: &[(i32, i32, i32, i32)],
+        extra_windows: Vec<(Arc<Window>, wgpu::Surface<'static>, wgpu::SurfaceConfiguration, isize)>,
+    ) -> Self {
+        use wgpu::util::DeviceExt;
+        let canvas_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("macos span canvas"),
+            size: wgpu::Extent3d { width: canvas_w, height: canvas_h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: view_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let canvas_view = canvas_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("macos span sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("macos span bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+            ],
+        });
+        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("macos span blit"),
+            source: wgpu::ShaderSource::Wgsl(SPAN_BLIT_WGSL.into()),
+        });
+        let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("macos span layout"),
+            bind_group_layouts: &[&bgl],
+            push_constant_ranges: &[],
+        });
+        let blit_pl = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("macos span blit"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState { format: view_format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let make_bg = |part: (i32, i32, i32, i32)| -> wgpu::BindGroup {
+            let uv = [
+                (part.0 - span_rect.0) as f32 / span_rect.2.max(1) as f32,
+                (part.1 - span_rect.1) as f32 / span_rect.3.max(1) as f32,
+                part.2.max(1) as f32 / span_rect.2.max(1) as f32,
+                part.3.max(1) as f32 / span_rect.3.max(1) as f32,
+            ];
+            let ubuf = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("macos span crop"),
+                contents: bytemuck::cast_slice(&uv),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("macos span bg"),
+                layout: &bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&canvas_view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: ubuf.as_entire_binding() },
+                ],
+            })
+        };
+
+        let primary_bg = make_bg(parts[0]);
+        let extras = extra_windows
+            .into_iter()
+            .zip(parts[1..].iter())
+            .map(|((window, surface, config, handle), part)| SpanOutput {
+                bg: make_bg(*part),
+                window,
+                surface,
+                config,
+                handle,
+            })
+            .collect();
+        MacSpan { canvas_view, canvas_w, canvas_h, canvas_scale, blit_pl, primary_bg, extras }
+    }
+
+    fn draw_crop(blit_pl: &wgpu::RenderPipeline, enc: &mut wgpu::CommandEncoder, bg: &wgpu::BindGroup, target: &wgpu::TextureView) {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("macos span blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(blit_pl);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
 struct Win {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -973,6 +1188,9 @@ struct App {
     /// Linux: ekranların ve tepsinin en son gözden geçirildiği an (bkz. `look_around`).
     #[cfg(target_os = "linux")]
     looked_t: Instant,
+    /// macOS: per-display desktop windows and offscreen canvas when spanning multiple screens.
+    #[cfg(target_os = "macos")]
+    span: Option<MacSpan>,
 }
 
 fn window_handle_of(window: &Window) -> Result<isize, String> {
@@ -1065,6 +1283,8 @@ impl App {
             // İlk bakış açılıştan yarım saniye sonra yapılır.
             #[cfg(target_os = "linux")]
             looked_t: now.checked_sub(Duration::from_millis(1500)).unwrap_or(now),
+            #[cfg(target_os = "macos")]
+            span: None,
         }
     }
 
@@ -1111,13 +1331,14 @@ impl App {
                 }
                 #[cfg(target_os = "macos")]
                 {
+                    let win_rect = if parts.len() > 1 { parts[0] } else { rect };
                     attrs = attrs
                         .with_decorations(false)
                         .with_has_shadow(false)
                         .with_visible(false)
                         .with_active(false)
-                        .with_position(LogicalPosition::new(rect.0 as f64, rect.1 as f64))
-                        .with_inner_size(LogicalSize::new(rect.2.max(1) as f64, rect.3.max(1) as f64));
+                        .with_position(LogicalPosition::new(win_rect.0 as f64, win_rect.1 as f64))
+                        .with_inner_size(LogicalSize::new(win_rect.2.max(1) as f64, win_rect.3.max(1) as f64));
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -1153,7 +1374,8 @@ impl App {
                     self.before = wallpaper::capture_region(root as isize, rect).map(|c| (root as isize, rect, c.2));
                 }
             }
-            let at = wallpaper::attach(handle, rect, strategy)?;
+            let win_rect = if cfg!(target_os = "macos") && parts.len() > 1 { parts[0] } else { rect };
+            let at = wallpaper::attach(handle, win_rect, strategy)?;
             // Linux: hazırlanan pencere görünür yapılır, sonra masaüstündeki yerine ve sırasına konur.
             #[cfg(target_os = "linux")]
             {
@@ -1169,13 +1391,52 @@ impl App {
         let size = window.inner_size();
         #[cfg(any(windows, target_os = "linux"))]
         let (w, h) = if mode == Mode::Wallpaper { (rect.2.max(1) as u32, rect.3.max(1) as u32) } else { (size.width.max(1), size.height.max(1)) };
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
         let (w, h) = (size.width.max(1), size.height.max(1));
+
+        #[cfg(target_os = "macos")]
+        let mut mac_extras: Vec<(Arc<Window>, wgpu::Surface<'static>, isize, (i32, i32, i32, i32))> = Vec::new();
+        #[cfg(target_os = "macos")]
+        let (canvas_w, canvas_h, canvas_scale) = if mode == Mode::Wallpaper && parts.len() > 1 {
+            // macOS WindowServer clips a single desktop NSWindow to one display; attach one window per display
+            // and crop-blit the unified aquarium canvas onto each screen.
+            for part in &parts[1..] {
+                let extra_attrs = Window::default_attributes()
+                    .with_title("PC Aquarium")
+                    .with_window_icon(Icon::from_rgba(sys::icon_rgba(64), 64, 64).ok())
+                    .with_decorations(false)
+                    .with_has_shadow(false)
+                    .with_visible(false)
+                    .with_active(false)
+                    .with_position(LogicalPosition::new(part.0 as f64, part.1 as f64))
+                    .with_inner_size(LogicalSize::new(part.2.max(1) as f64, part.3.max(1) as f64));
+                let ew = Arc::new(el.create_window(extra_attrs).map_err(|e| text2!("Pencere açılamadı: {}", "Could not open the window: {}", e))?);
+                let eh = window_handle_of(&ew)?;
+                wallpaper::attach(eh, *part, strategy)?;
+                let es = self.instance.create_surface(ew.clone()).map_err(|e| text2!("Çizim yüzeyi oluşturulamadı: {}", "Could not create the drawing surface: {}", e))?;
+                mac_extras.push((ew, es, eh, *part));
+            }
+            let max_sf = std::iter::once(window.scale_factor()).chain(mac_extras.iter().map(|x| x.0.scale_factor())).fold(1.0f64, f64::max);
+            let max_dim = 8192.0f64;
+            let raw_w = (rect.2.max(1) as f64 * max_sf).max(1.0);
+            let raw_h = (rect.3.max(1) as f64 * max_sf).max(1.0);
+            let fit = (max_dim / raw_w).min(max_dim / raw_h).min(1.0);
+            let cw = (raw_w * fit).round().max(1.0) as u32;
+            let ch = (raw_h * fit).round().max(1.0) as u32;
+            (cw, ch, cw as f64 / rect.2.max(1) as f64)
+        } else {
+            (w, h, window.scale_factor())
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (canvas_w, canvas_h) = (w, h);
+
         #[cfg(target_os = "macos")]
         {
-            let sf = window.scale_factor();
-            hud_area = hud_area.map(|a| ((a.0 as f64 * sf).round() as i32, (a.1 as f64 * sf).round() as i32, (a.2 as f64 * sf).round() as i32, (a.3 as f64 * sf).round() as i32));
+            hud_area = hud_area.map(|a| ((a.0 as f64 * canvas_scale).round() as i32, (a.1 as f64 * canvas_scale).round() as i32, (a.2 as f64 * canvas_scale).round() as i32, (a.3 as f64 * canvas_scale).round() as i32));
         }
+        #[cfg(target_os = "macos")]
+        let ui_scale = self.cli.opts.ui_scale.unwrap_or(canvas_scale as f32).clamp(0.75, 4.0);
+        #[cfg(not(target_os = "macos"))]
         let ui_scale = self.cli.opts.ui_scale.unwrap_or(window.scale_factor() as f32).clamp(0.75, 4.0);
 
         if self.core.is_none() {
@@ -1184,7 +1445,7 @@ impl App {
             let format = caps.formats.iter().copied().find(|f| f.is_srgb()).or_else(|| caps.formats.first().copied()).ok_or_else(|| sys::tr("Ekran kartı bu pencereye çizemiyor.", "The graphics card cannot draw to this window.").to_string())?;
             let info = gpu.adapter.get_info();
             note!("ekran kartı: {} ({:?}) | yüzey biçimi: {:?}", "graphics: {} ({:?}) | surface format: {:?}", info.name, info.backend, format);
-            self.core = Some(Core::new(gpu, format.add_srgb_suffix(), w, h, &self.cli.opts));
+            self.core = Some(Core::new(gpu, format.add_srgb_suffix(), canvas_w, canvas_h, &self.cli.opts));
         }
         let core = self.core.as_mut().unwrap();
         let view_format = core.renderer.out_format;
@@ -1201,7 +1462,22 @@ impl App {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&core.gpu.device, &config);
-        core.resize(w, h);
+        #[cfg(target_os = "macos")]
+        {
+            self.span = if !mac_extras.is_empty() {
+                let mut configured = Vec::with_capacity(mac_extras.len());
+                for (ew, es, eh, _) in mac_extras {
+                    let esz = ew.inner_size();
+                    let cfg = surface_config_for(&core.gpu, &es, esz.width, esz.height, view_format)?;
+                    es.configure(&core.gpu.device, &cfg);
+                    configured.push((ew, es, cfg, eh));
+                }
+                Some(MacSpan::new(&core.gpu, view_format, canvas_w, canvas_h, canvas_scale, rect, &parts, configured))
+            } else {
+                None
+            };
+        }
+        core.resize(canvas_w, canvas_h);
         core.ui_scale = ui_scale;
         core.wallpaper = mode == Mode::Wallpaper;
         core.hud_area = hud_area;
@@ -1214,7 +1490,14 @@ impl App {
         self.hidden = false;
         self.saver_origin = None;
         self.check_t = Instant::now();
-        self.covered = mode == Mode::Wallpaper && wallpaper::desktop_covered(handle, &self.win.as_ref().unwrap().parts);
+        #[cfg(target_os = "macos")]
+        {
+            self.covered = mode == Mode::Wallpaper && if self.span.is_some() { wallpaper::desktop_covered_all(&self.win.as_ref().unwrap().parts) } else { wallpaper::desktop_covered(handle, &self.win.as_ref().unwrap().parts) };
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.covered = mode == Mode::Wallpaper && wallpaper::desktop_covered(handle, &self.win.as_ref().unwrap().parts);
+        }
         self.sync_flags();
         Ok(())
     }
@@ -1365,6 +1648,12 @@ impl App {
             // Linux: pencere yok edilmeden önce gizlenir; son kare masaüstünde asılı kalmasın.
             #[cfg(target_os = "linux")]
             win.window.set_visible(false);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(span) = self.span.take() {
+            for out in span.extras {
+                wallpaper::detach(out.handle);
+            }
         }
         self.win = None;
         if was_wallpaper {
@@ -1528,10 +1817,24 @@ impl App {
     /// Duvar kâğıdı modunda pencere fare almaz: imleç ve tıklamalar yoklanır.
     fn poll_desktop_input(&mut self, now: Instant) {
         let Some(win) = &self.win else { return };
+        #[cfg(target_os = "macos")]
+        let (handle, bounds) = if let Some(span) = &self.span {
+            (win.handle, (span.canvas_w as i32, span.canvas_h as i32))
+        } else {
+            (win.handle, (win.config.width as i32, win.config.height as i32))
+        };
+        #[cfg(not(target_os = "macos"))]
         let (handle, bounds) = (win.handle, (win.config.width as i32, win.config.height as i32));
         if now.duration_since(self.check_t) > Duration::from_millis(1000) {
             self.check_t = now;
-            self.covered = wallpaper::desktop_covered(handle, &win.parts);
+            #[cfg(target_os = "macos")]
+            {
+                self.covered = if self.span.is_some() { wallpaper::desktop_covered_all(&win.parts) } else { wallpaper::desktop_covered(handle, &win.parts) };
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.covered = wallpaper::desktop_covered(handle, &win.parts);
+            }
             // Linux: pencere, masaüstü katmanındaki yerini ve sırasını korur.
             #[cfg(target_os = "linux")]
             wallpaper::tend(handle);
@@ -1543,6 +1846,14 @@ impl App {
             self.middle_tap.update(false, None, now);
             return;
         }
+        #[cfg(target_os = "macos")]
+        let pos = if let Some(span) = &self.span {
+            wallpaper::cursor_on_desktop_span(&win.parts, win.rect, span.canvas_scale)
+        } else {
+            wallpaper::cursor_on_desktop(handle)
+        }
+        .filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < bounds.0 && p.1 < bounds.1);
+        #[cfg(not(target_os = "macos"))]
         let pos = wallpaper::cursor_on_desktop(handle).filter(|p| p.0 >= 0 && p.1 >= 0 && p.0 < bounds.0 && p.1 < bounds.1);
         // Linux'ta fare olaylarını pencere kendisi alır. İmlecin yeri yalnızca akvaryum saydam simge
         // penceresinin altındayken ve imleç o pencerenin üstündeyken yoklamayla gelir.
@@ -1621,38 +1932,111 @@ impl App {
         if self.hidden || win.config.width < 2 || win.config.height < 2 {
             return;
         }
-        match win.surface.get_current_texture() {
-            Ok(frame) => {
-                marks[3] = Instant::now();
-                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(win.view_format), ..Default::default() });
-                core.render(&view);
-                marks[4] = Instant::now();
-                frame.present();
-                marks[5] = Instant::now();
-                self.frames += 1;
-                self.fps_n += 1;
-                if self.cli.exit_after.is_some() {
-                    // Tanılama: karenin sunulduğu an ile bileştiricinin bildirdiği son yenileme anı.
-                    if let Some(t) = sys::vsync::timing() {
-                        self.pace.push((sys::vsync::qpc(), t.vblank));
-                    }
-                    // Tanılama: uzun süren kare hangi aşamada oyalandı?
-                    let since = now.duration_since(self.started).as_secs_f32();
-                    if since > 3.0 && marks[5].duration_since(now) > Duration::from_millis(14) && self.slow_frames.len() < 12 {
-                        let mut parts = [0.0f32; 5];
-                        for (i, part) in parts.iter_mut().enumerate() {
-                            *part = marks[i + 1].duration_since(marks[i]).as_secs_f32() * 1000.0;
+        let present_single = |core: &mut Core, marks: &mut [Instant; 6], failed: &mut Option<String>| -> bool {
+            match win.surface.get_current_texture() {
+                Ok(frame) => {
+                    marks[3] = Instant::now();
+                    let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(win.view_format), ..Default::default() });
+                    core.render(&view);
+                    marks[4] = Instant::now();
+                    frame.present();
+                    marks[5] = Instant::now();
+                    true
+                }
+                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                    win.surface.configure(&core.gpu.device, &win.config);
+                    false
+                }
+                Err(wgpu::SurfaceError::OutOfMemory) => {
+                    *failed = Some(sys::tr("Ekran kartının belleği yetmedi.", "The graphics card ran out of memory.").to_string());
+                    el.exit();
+                    false
+                }
+                Err(_) => false,
+            }
+        };
+        let presented = {
+            #[cfg(target_os = "macos")]
+            if let Some(span) = &mut self.span {
+                match win.surface.get_current_texture() {
+                    Ok(frame0) => {
+                        marks[3] = Instant::now();
+                        core.render(&span.canvas_view);
+                        let mut enc = core.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("macos span blit") });
+                        let view0 = frame0.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(win.view_format), ..Default::default() });
+                        MacSpan::draw_crop(&span.blit_pl, &mut enc, &span.primary_bg, &view0);
+                        let mut extra_frames = Vec::with_capacity(span.extras.len());
+                        for out in &mut span.extras {
+                            match out.surface.get_current_texture() {
+                                Ok(ef) => {
+                                    let ev = ef.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(win.view_format), ..Default::default() });
+                                    MacSpan::draw_crop(&span.blit_pl, &mut enc, &out.bg, &ev);
+                                    extra_frames.push(ef);
+                                }
+                                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                                    let esz = out.window.inner_size();
+                                    out.config.width = esz.width.max(1);
+                                    out.config.height = esz.height.max(1);
+                                    out.surface.configure(&core.gpu.device, &out.config);
+                                }
+                                Err(wgpu::SurfaceError::OutOfMemory) => {
+                                    self.failed = Some(sys::tr("Ekran kartının belleği yetmedi.", "The graphics card ran out of memory.").to_string());
+                                    el.exit();
+                                    return;
+                                }
+                                Err(_) => {}
+                            }
                         }
-                        self.slow_frames.push((since, parts));
+                        core.gpu.queue.submit(Some(enc.finish()));
+                        marks[4] = Instant::now();
+                        frame0.present();
+                        for ef in extra_frames {
+                            ef.present();
+                        }
+                        marks[5] = Instant::now();
+                        true
                     }
+                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                        win.surface.configure(&core.gpu.device, &win.config);
+                        false
+                    }
+                    Err(wgpu::SurfaceError::OutOfMemory) => {
+                        self.failed = Some(sys::tr("Ekran kartının belleği yetmedi.", "The graphics card ran out of memory.").to_string());
+                        el.exit();
+                        false
+                    }
+                    Err(_) => false,
+                }
+            } else {
+                present_single(core, &mut marks, &mut self.failed)
+            }
+            #[cfg(not(target_os = "macos"))]
+            present_single(core, &mut marks, &mut self.failed)
+        };
+        if presented {
+            self.frames += 1;
+            self.fps_n += 1;
+            // Linux, KDE Plasma: ilk kareler çizilince Plasma'dan masaüstünü saydamlaştırması
+            // istenir; akvaryum sonra onun altına iner.
+            #[cfg(target_os = "linux")]
+            if self.mode == Mode::Wallpaper {
+                wallpaper::presented(win.handle);
+            }
+            if self.cli.exit_after.is_some() {
+                // Tanılama: karenin sunulduğu an ile bileştiricinin bildirdiği son yenileme anı.
+                if let Some(t) = sys::vsync::timing() {
+                    self.pace.push((sys::vsync::qpc(), t.vblank));
+                }
+                // Tanılama: uzun süren kare hangi aşamada oyalandı?
+                let since = now.duration_since(self.started).as_secs_f32();
+                if since > 3.0 && marks[5].duration_since(now) > Duration::from_millis(14) && self.slow_frames.len() < 12 {
+                    let mut parts = [0.0f32; 5];
+                    for (i, part) in parts.iter_mut().enumerate() {
+                        *part = marks[i + 1].duration_since(marks[i]).as_secs_f32() * 1000.0;
+                    }
+                    self.slow_frames.push((since, parts));
                 }
             }
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => win.surface.configure(&core.gpu.device, &win.config),
-            Err(wgpu::SurfaceError::OutOfMemory) => {
-                self.failed = Some(sys::tr("Ekran kartının belleği yetmedi.", "The graphics card ran out of memory.").to_string());
-                el.exit();
-            }
-            Err(_) => {}
         }
 
         // Tanılama için saniyede bir kare hızını ölç.
@@ -1895,6 +2279,18 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.win.as_ref().map(|w| w.window.id()) != Some(id) {
+            #[cfg(target_os = "macos")]
+            if let (Some(span), Some(core)) = (&mut self.span, &mut self.core) {
+                if let WindowEvent::Resized(size) = event {
+                    if let Some(out) = span.extras.iter_mut().find(|o| o.window.id() == id) {
+                        if size.width >= 2 && size.height >= 2 {
+                            out.config.width = size.width;
+                            out.config.height = size.height;
+                            out.surface.configure(&core.gpu.device, &out.config);
+                        }
+                    }
+                }
+            }
             return;
         }
         let saver = self.mode == Mode::Saver;
@@ -1910,13 +2306,25 @@ impl ApplicationHandler<UserEvent> for App {
                         win.config.width = size.width;
                         win.config.height = size.height;
                         win.surface.configure(&core.gpu.device, &win.config);
-                        core.resize(size.width, size.height);
+                        #[cfg(target_os = "macos")]
+                        let spanning = self.span.is_some();
+                        #[cfg(not(target_os = "macos"))]
+                        let spanning = false;
+                        if !spanning {
+                            core.resize(size.width, size.height);
+                        }
                     }
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let (Some(core), None) = (&mut self.core, self.cli.opts.ui_scale) {
-                    core.ui_scale = (scale_factor as f32).clamp(0.75, 4.0);
+                #[cfg(target_os = "macos")]
+                let spanning = self.span.is_some();
+                #[cfg(not(target_os = "macos"))]
+                let spanning = false;
+                if !spanning {
+                    if let (Some(core), None) = (&mut self.core, self.cli.opts.ui_scale) {
+                        core.ui_scale = (scale_factor as f32).clamp(0.75, 4.0);
+                    }
                 }
             }
             WindowEvent::Occluded(occluded) => {
@@ -2023,6 +2431,12 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // Linux: sürecin sonlandırılması istendiyse olağan yoldan kapanılır (bkz. `watch_signals`).
+        #[cfg(target_os = "linux")]
+        if sys::linux::quit_requested() {
+            el.exit();
+            return;
+        }
         if let Some(mode) = self.want.take() {
             if mode != self.mode {
                 self.switch(el, mode);
@@ -2151,6 +2565,15 @@ fn main() {
     #[cfg(target_os = "linux")]
     if cli.mode == Mode::Wallpaper && sys::linux::x11::available() {
         builder.with_x11();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        sys::linux::watch_signals();
+        // Önceki çalışma Plasma'nın duvar kâğıdını geri koyamadan bittiyse şimdi konur. Duvar
+        // kâğıdı olarak açılırken gerekmez: Plasma'nın duvar kâğıdı az sonra yeniden akvaryum olacak.
+        if cli.mode != Mode::Wallpaper {
+            sys::linux::plasma::recover();
+        }
     }
     let event_loop = match builder.build() {
         Ok(l) => l,

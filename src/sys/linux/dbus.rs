@@ -513,8 +513,14 @@ impl Bus {
 
     /// Bir yöntemi çağırır ve yanıtını bekler. Bu sırada gelen öteki iletiler sıraya konur.
     pub fn call(&mut self, destination: &str, path: &str, interface: &str, member: &str, signature: &str, body: Vec<u8>) -> Result<Message, String> {
+        self.call_within(Duration::from_secs(5), destination, path, interface, member, signature, body)
+    }
+
+    /// `call` gibi, ama yanıt en çok `wait` kadar beklenir.
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_within(&mut self, wait: Duration, destination: &str, path: &str, interface: &str, member: &str, signature: &str, body: Vec<u8>) -> Result<Message, String> {
         let serial = self.send(Message { kind: CALL, destination: destination.into(), path: path.into(), interface: interface.into(), member: member.into(), signature: signature.into(), body, ..Message::default() })?;
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let Some(m) = self.read(left)? else { return Err(format!("D-Bus: no reply to {member}")) };

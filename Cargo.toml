@@ -1,6 +1,6 @@
 [package]
 name = "pc-aquarium"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "PC Aquarium: every running program is a fish"
 readme = "README.md"
@@ -46,9 +46,10 @@ libc = "0.2"
 cc = "1"
 
 # Linux: ikisi de winit'in zaten kullandığı kitaplıklardır, derlemeye yeni bir şey eklemez.
+# ("composite", x11rb'nin aynı sürümünde X'in Composite eklentisinin kodunu da açar.)
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-x11rb = { version = "0.13", default-features = false, features = ["randr"] }
+x11rb = { version = "0.13", default-features = false, features = ["randr", "composite"] }
 
 # Geliştirme derlemesinde de akıcı çalışsın diye bağımlılıklar optimize edilir.
 [profile.dev]

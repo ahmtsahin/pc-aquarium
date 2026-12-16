@@ -79,6 +79,7 @@ pub(crate) mod macos_ffi {
         pub fn pa_detach_wallpaper(ns_view: *mut std::ffi::c_void);
         pub fn pa_covered_screens(own_wid: i32, screens: *const PaRect, count: i32, out_covered: *mut u8);
         pub fn pa_cursor_on_desktop(ns_view: *mut std::ffi::c_void, own_wid: i32, out_px_x: *mut f64, out_px_y: *mut f64) -> u8;
+        pub fn pa_cursor_on_desktop_span(parts: *const PaRect, count: i32, span_rect: PaRect, scale: f64, out_px_x: *mut f64, out_px_y: *mut f64) -> u8;
         pub fn pa_mouse_buttons(out_left: *mut u8, out_middle: *mut u8, out_option: *mut u8);
         pub fn pa_vsync_timing(out_hz: *mut f64, out_period_ns: *mut i64) -> u8;
         pub fn pa_display_link_create(cb: PaVsyncCb, ctx: *mut std::ffi::c_void) -> *mut std::ffi::c_void;

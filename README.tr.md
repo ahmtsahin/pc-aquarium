@@ -83,17 +83,30 @@ masaüstünün kendi menüsünü açtığı için bu modda balıkları **orta t�
 
 Linux desteği yenidir. Ubuntu 26.04 üzerinde, elde bir Linux masaüstü olmadan yazıldı ve sınandı:
 ekransız X11 oturumlarında (Openbox, i3 ve pencere yöneticisiz; tepsi olarak Xfce paneli), ekransız
-bir Weston oturumunda ve GNOME'un pencere yöneticisi Mutter altında. Aşağıda öteki masaüstleri için
-yazılanlar beklenen davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidir.
+bir Weston oturumunda ve GNOME'un pencere yöneticisi Mutter altında; KDE Plasma bölümü de Debian 12
+üzerinde ekransız bir Plasma 5.27 oturumunda. Aşağıda öteki masaüstleri için yazılanlar beklenen
+davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidir.
 
 - **Pencere ve tam ekran:** Wayland'de de X11'de de doğrudan çalışır.
 - **Duvar kâğıdı:** pencere yöneticilerinin bütün pencerelerin altında tuttuğu "masaüstü" türünde
   bir penceredir. Bir X11 penceresidir; Wayland oturumunda XWayland üstünden açılır ve duvar kâğıdı
   ile pencere arasında geçerken uygulama kendini yeniden başlatır.
 - **Masaüstü simgeleri:** GNOME (Ubuntu'daki gibi bir simge eklentisiyle), Cinnamon ve Budgie'de
-  simgeler ayrı bir katmandır ve akvaryumun üstünde görünür kalır. KDE Plasma, Xfce, MATE ve LXQt'de
-  masaüstü, simgeleri ve duvar kâğıdını tek pencerede çizer: akvaryum onun üstüne gelir ve simgeleri
-  örter (bu masaüstlerinde henüz denenmedi).
+  simgeler ayrı bir katmandır ve akvaryumun üstünde görünür kalır. KDE Plasma 5'te de görünür
+  kalırlar, ama başka bir yoldan: sıradaki maddeye bak. Xfce, MATE ve LXQt simgeleri ve duvar
+  kâğıdını tek pencerede çizer: orada akvaryum o pencerenin üstüne gelir ve simgeleri örter (bu
+  masaüstlerinde henüz denenmedi).
+- **KDE Plasma:** Plasma da simgeleri ve duvar kâğıdını tek pencerede çizer, ama duvar kâğıdının
+  küçük bir program olmasına izin verir. Plasma 5'in X11 oturumunda uygulama bundan yararlanır: ev
+  klasörüne "PC Aquarium" adında bir duvar kâğıdı türü koyar
+  (`~/.local/share/plasma/wallpapers/com.pcaquarium.wallpaper`) ve gösterildiği ekranları bu türe
+  çevirir. Bu tür hiçbir şey çizmez; Plasma'nın masaüstünün altında kendi penceresinde duran
+  akvaryum böylece simgelerin arkasında görünür. Duvar kâğıdı modundan ya da uygulamadan çıkınca
+  kendi duvar kâğıdı ayarın geri gelir, uygulama zorla kapatılırsa da birkaç saniye içinde; oturum
+  ondan önce kapanırsa bu tür, bir sonraki açılışta akvaryumsuz geçen 20 saniyenin sonunda onu
+  kendisi geri koyar. Bunun için pencere yöneticisinin birleştirmesi (compositing) açık olmalıdır;
+  ilk ayarda öyledir. O kapalıyken, Plasma 6'da ve Wayland oturumlarında akvaryum simgeleri örter.
+  `--wallpaper-strategy above` her yerde bunu ister ve Plasma'nın ayarlarına dokunmaz.
 - **Döşemeli pencere yöneticileri:** masaüstü katmanı olmayanlarda (i3, dwm) akvaryum, yönetimin
   dışında, en alta konur. X11 pencereleri için böyle bir katmanı olmayan Wayland bileştiricilerinde
   (Sway, Hyprland) duvar kâğıdı olarak gösterilemez; orada pencere ya da tam ekran çalışır.

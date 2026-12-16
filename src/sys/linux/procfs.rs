@@ -164,10 +164,19 @@ pub struct Reader {
     last: Option<Instant>,
 }
 
+/// Plasma'daki duvar kâğıdı türümüzün, akvaryumun kapandığını öğrenmek için beklettiği yardımcı
+/// süreç mü (bkz. `plasma`)? O da akvaryumun bir parçasıdır, ayrı bir balık olmaz.
+fn waits_for_us(comm: &str, argv: &[String]) -> bool {
+    comm == "flock" && argv.iter().any(|a| a.ends_with(super::plasma::LOCK_FILE))
+}
+
 /// Yeni görülen bir sürecin adı ve hizmet olup olmadığı.
 fn identify(pid: u32, comm: &str) -> (String, bool) {
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()));
     let argv: Vec<String> = std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| b.split(|c| *c == 0).filter(|a| !a.is_empty()).take(3).map(|a| String::from_utf8_lossy(a).into_owned()).collect()).unwrap_or_default();
+    if waits_for_us(comm, &argv) {
+        return (env!("CARGO_PKG_NAME").to_string(), false);
+    }
     let service = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).map(|t| in_service(&t)).unwrap_or(false);
     (program_name(exe.as_deref(), comm, &argv), service)
 }
@@ -377,6 +386,13 @@ mod tests {
         // Komut satırı yoksa ya da uymuyorsa çekirdeğin adı.
         assert_eq!(program_name(None, "unattended-upgr", &[]), "unattended-upgr");
         assert_eq!(program_name(Some(""), "kthreadd", &[]), "kthreadd");
+    }
+
+    #[test]
+    fn the_helper_of_our_wallpaper_type_is_no_fish_of_its_own() {
+        assert!(waits_for_us("flock", &args(&["flock", "-s", "/run/user/1000/pc-aquarium-wallpaper.lock"])));
+        assert!(!waits_for_us("flock", &args(&["flock", "-s", "/tmp/other.lock"])));
+        assert!(!waits_for_us("less", &args(&["less", "/run/user/1000/pc-aquarium-wallpaper.lock"])));
     }
 
     #[test]

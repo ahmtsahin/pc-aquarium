@@ -19,8 +19,11 @@
 //!
 //! * Simgeler ayrı ve saydam bir pencerededir (GNOME, Cinnamon, Budgie): akvaryum onun altına
 //!   yerleşir, simgeler üstünde görünür.
-//! * Simgeleri çizen pencere duvar kâğıdını da kendisi çizer (Xfce, KDE Plasma, MATE, LXQt):
-//!   akvaryum onun üstüne gelir ve simgeleri örter.
+//! * Simgeleri çizen pencere duvar kâğıdını da kendisi çizer (Xfce, MATE, LXQt): akvaryum onun
+//!   üstüne gelir ve simgeleri örter.
+//! * KDE Plasma da öyledir, ama duvar kâğıdını eklentilere çizdirir: hiçbir şey çizmeyen bir
+//!   eklentiyle Plasma'nın masaüstü saydamlaşır, akvaryum onun altına yerleşir ve simgelerin
+//!   arkasında görünür (bkz. `linux::plasma`). Olmazsa akvaryum orada da üstte kalır.
 //! * Pencere yöneticisi masaüstü türünü tanımıyorsa (i3, dwm) pencere onun yönetimine bırakılmaz,
 //!   bütün pencerelerin en altına konur.
 
@@ -74,6 +77,10 @@ pub enum Strategy {
     /// Linux: pencere yöneticisine bırakılmadan, bütün pencerelerin en altında.
     #[cfg(target_os = "linux")]
     Bottom,
+    /// Linux, KDE Plasma: Plasma'nın saydamlaştırılan masaüstünün altında; simgeler üstte görünür.
+    /// Masaüstü saydamlaşana dek (ve saydamlaşamazsa) pencere `Above` gibi üsttedir.
+    #[cfg(target_os = "linux")]
+    Plasma,
 }
 
 #[cfg(windows)]
@@ -195,7 +202,32 @@ struct Placed {
     window: u32,
     rect: (i32, i32, i32, i32),
     strategy: Strategy,
+    /// `Plasma` yerleşimi: pencerede sunulan kare sayısı (Plasma'dan istenene dek sayılır).
+    frames: u8,
+    /// `Plasma` yerleşimi: Plasma'dan masaüstünü saydamlaştırması istendi mi?
+    asked: bool,
+    /// `Plasma` yerleşimi: pencere, Plasma'nın saydam masaüstünün altında mı?
+    under: bool,
+    /// `Plasma` yerleşimi: pencere yöneticisi ekranı birleştirmediği için mi üstte duruyor?
+    unblended: bool,
 }
+
+#[cfg(target_os = "linux")]
+impl Placed {
+    /// Pencere, masaüstü katmanındaki öteki pencerelerin altında mı durmalı?
+    fn lowered(&self) -> bool {
+        match self.strategy {
+            Strategy::Above => false,
+            Strategy::Plasma => self.under,
+            _ => true,
+        }
+    }
+}
+
+/// `Plasma` yerleşiminde pencere bu kadar kare sunduktan sonra Plasma'dan istenir: masaüstü
+/// saydamlaştığında altında görülecek bir akvaryum olsun.
+#[cfg(target_os = "linux")]
+const HOST_AFTER: u8 = 3;
 
 #[cfg(target_os = "linux")]
 static PLACED: std::sync::Mutex<Option<Placed>> = std::sync::Mutex::new(None);
@@ -206,6 +238,15 @@ static BUTTONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 #[cfg(target_os = "linux")]
 fn placed(handle: isize) -> Option<Placed> {
     PLACED.lock().ok().and_then(|p| *p).filter(|p| p.window == handle as u32)
+}
+
+/// Yerleşim kaydını değiştirir ve son hâlini döndürür.
+#[cfg(target_os = "linux")]
+fn update(handle: isize, change: impl FnOnce(&mut Placed)) -> Option<Placed> {
+    let mut placed = PLACED.lock().ok()?;
+    let p = placed.as_mut().filter(|p| p.window == handle as u32)?;
+    change(p);
+    Some(*p)
 }
 
 /// Masaüstü simgeleri ayrı ve saydam bir pencerede mi duruyor (bkz. modülün başı)?
@@ -224,7 +265,7 @@ pub fn plan(prefer: Option<Strategy>) -> Result<Strategy, String> {
         return Err(super::tr("Duvar kâğıdı modu bu masaüstünde X11 ya da XWayland ister.", "Wallpaper mode needs X11 or XWayland on this desktop.").to_string());
     }
     Ok(match prefer {
-        Some(s @ (Strategy::Above | Strategy::Below | Strategy::Bottom)) => s,
+        Some(s @ (Strategy::Above | Strategy::Below | Strategy::Bottom | Strategy::Plasma)) => s,
         // Wayland bileştiricileri, pencere yöneticisinin dışında açılan X11 pencerelerini (menüler
         // gibi) bütün pencerelerin üstünde gösterir: orada "en alta" yerleşim tersine, her şeyi
         // örterdi. Masaüstü katmanı olmayan bileştiricide (Sway, Hyprland…) duvar kâğıdı açılmaz.
@@ -233,6 +274,7 @@ pub fn plan(prefer: Option<Strategy>) -> Result<Strategy, String> {
         }
         _ if !x11::manages_desktop_windows() => Strategy::Bottom,
         _ if icons_float_above(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) => Strategy::Below,
+        _ if super::linux::plasma::fits() => Strategy::Plasma,
         _ => Strategy::Above,
     })
 }
@@ -244,7 +286,7 @@ pub fn attach(handle: isize, rect: (i32, i32, i32, i32), prefer: Option<Strategy
     let strategy = plan(prefer)?;
     super::linux::x11::prepare_desktop_window(handle as u32)?;
     if let Ok(mut placed) = PLACED.lock() {
-        *placed = Some(Placed { window: handle as u32, rect, strategy });
+        *placed = Some(Placed { window: handle as u32, rect, strategy, frames: 0, asked: false, under: false, unblended: false });
     }
     Ok(Attached { strategy, nested: false })
 }
@@ -253,26 +295,76 @@ pub fn attach(handle: isize, rect: (i32, i32, i32, i32), prefer: Option<Strategy
 #[cfg(target_os = "linux")]
 pub fn settle(handle: isize) {
     if let Some(p) = placed(handle) {
-        super::linux::x11::place_desktop_window(p.window, p.rect, p.strategy != Strategy::Above);
+        super::linux::x11::place_desktop_window(p.window, p.rect, p.lowered());
     }
+}
+
+/// `Plasma` yerleşimi: pencerenin sırası, Plasma'nın ve pencere yöneticisinin şimdiki durumuna
+/// göre belirlenir. Plasma'nın masaüstünün içinden alttaki pencereyi gösteren, pencere
+/// yöneticisinin birleştirmesidir (compositing). O kapalıyken (kullanıcı kapattı, tam ekran bir
+/// oyun durdurdu) saydam yerler siyah olurdu: akvaryum o sürece üste çıkar ve simgeleri örter.
+#[cfg(target_os = "linux")]
+fn arrange(p: &mut Placed) {
+    use super::linux::{plasma, x11};
+    if p.strategy != Strategy::Plasma || p.frames < HOST_AFTER {
+        return;
+    }
+    let blended = x11::composited(p.window);
+    if blended && !p.asked {
+        p.asked = true;
+        plasma::start(p.window, p.rect);
+    }
+    match plasma::state() {
+        plasma::State::Failed if p.asked => {
+            p.strategy = Strategy::Above;
+            note!("duvar kâğıdı: {}; akvaryum simgelerin üstünde kalıyor", "wallpaper: {}; the aquarium stays on top of the icons", plasma::reason());
+            return;
+        }
+        plasma::State::Clear if p.asked => {
+            if blended {
+                x11::see_through(Some(p.rect));
+            }
+            if blended && !p.under {
+                note!("duvar kâğıdı: akvaryum artık Plasma'nın masaüstünün altında, simgeler üstte", "wallpaper: the aquarium is now under Plasma's desktop, with the icons on top");
+            }
+            p.under = blended;
+        }
+        _ => {}
+    }
+    if !blended && !p.unblended {
+        note!("duvar kâğıdı: pencere yöneticisinin birleştirmesi (compositing) kapalı; açılana dek akvaryum simgelerin üstünde duruyor", "wallpaper: the window manager's compositing is off; until it is on, the aquarium stays on top of the icons");
+    }
+    p.unblended = !blended;
+}
+
+/// Pencereye bir kare sunuldu. `Plasma` yerleşiminde ilk kareler çizilince Plasma'dan masaüstünü
+/// saydamlaştırması istenir.
+#[cfg(target_os = "linux")]
+pub fn presented(handle: isize) {
+    let _ = update(handle, |p| {
+        if p.strategy == Strategy::Plasma && p.frames < HOST_AFTER {
+            p.frames += 1;
+            arrange(p);
+        }
+    });
 }
 
 /// Saniyede bir çağrılır: pencere masaüstü katmanındaki yerini ve sırasını korur (masaüstü
 /// ortamı kendi masaüstü penceresini sonradan açmış ya da yeniden başlamış olabilir).
 #[cfg(target_os = "linux")]
 pub fn tend(handle: isize) {
-    if let Some(p) = placed(handle) {
-        super::linux::x11::tend_desktop_window(p.window, p.rect, p.strategy != Strategy::Above, p.strategy != Strategy::Bottom);
+    if let Some(p) = update(handle, arrange) {
+        super::linux::x11::tend_desktop_window(p.window, p.rect, p.lowered(), p.strategy != Strategy::Bottom);
     }
 }
 
-/// Linux'ta pencereyi çağıran gizler; burada yalnızca yerleşim unutulur.
+/// Linux'ta pencereyi çağıran gizler; burada yerleşim unutulur ve Plasma'nın duvar kâğıdı
+/// akvaryuma çevrildiyse eskisi geri konur.
 #[cfg(target_os = "linux")]
 pub fn detach(handle: isize) {
-    if let Ok(mut placed) = PLACED.lock() {
-        if placed.is_some_and(|p| p.window == handle as u32) {
-            *placed = None;
-        }
+    let gone = PLACED.lock().ok().and_then(|mut placed| if placed.is_some_and(|p| p.window == handle as u32) { placed.take() } else { None });
+    if gone.is_some_and(|p| p.asked) {
+        super::linux::plasma::stop();
     }
 }
 
@@ -414,12 +506,13 @@ pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
     (ok != 0).then(|| (x.round() as i32, y.round() as i32))
 }
 
-/// Linux'ta fareyi pencere kendisi alır. Yoklama yalnızca akvaryum saydam simge penceresinin
-/// altındayken gerekir: imleç o pencerenin (masaüstünün) üstündeyse yeri buradan okunur.
+/// Linux'ta fareyi pencere kendisi alır. Yoklama yalnızca akvaryum başka bir masaüstü penceresinin
+/// (saydam simge penceresinin ya da Plasma'nın masaüstünün) altındayken gerekir: imleç o pencerenin
+/// üstündeyse yeri buradan okunur.
 #[cfg(target_os = "linux")]
 pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {
     use super::linux::x11::{self, Over};
-    let placed = placed(own).filter(|p| p.strategy == Strategy::Below)?;
+    let placed = placed(own).filter(|p| p.strategy == Strategy::Below || (p.strategy == Strategy::Plasma && p.under))?;
     let pointer = x11::pointer(placed.window)?;
     BUTTONS.store(pointer.buttons as u32, std::sync::atomic::Ordering::Relaxed);
     (pointer.over == Over::Desktop).then(|| (pointer.x - placed.rect.0, pointer.y - placed.rect.1))
@@ -446,6 +539,20 @@ pub fn feed_button_down() -> bool {
 pub fn startle_button_down() -> bool {
     // VK_MBUTTON = 4
     (unsafe { GetAsyncKeyState(4) } as u16 & 0x8000) != 0
+}
+
+#[cfg(target_os = "macos")]
+pub fn cursor_on_desktop_span(parts: &[(i32, i32, i32, i32)], span_rect: (i32, i32, i32, i32), scale: f64) -> Option<(i32, i32)> {
+    let rects: Vec<super::macos_ffi::PaRect> = parts.iter().map(|s| super::macos_ffi::PaRect { x: s.0, y: s.1, w: s.2, h: s.3 }).collect();
+    let span = super::macos_ffi::PaRect { x: span_rect.0, y: span_rect.1, w: span_rect.2, h: span_rect.3 };
+    let (mut x, mut y) = (0.0f64, 0.0f64);
+    let ok = unsafe { super::macos_ffi::pa_cursor_on_desktop_span(rects.as_ptr(), rects.len() as i32, span, scale, &mut x, &mut y) };
+    (ok != 0).then(|| (x.round() as i32, y.round() as i32))
+}
+
+#[cfg(target_os = "macos")]
+pub fn desktop_covered_all(screens: &[(i32, i32, i32, i32)]) -> bool {
+    !screens.is_empty() && covered_screens(0, screens).iter().all(|c| *c)
 }
 
 #[cfg(target_os = "macos")]

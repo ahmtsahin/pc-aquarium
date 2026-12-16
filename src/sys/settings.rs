@@ -45,6 +45,12 @@ fn path() -> Option<PathBuf> {
         .map(|p| p.join("pc-aquarium").join("settings.txt"))
 }
 
+/// Ayar dosyasının durduğu klasör (uygulamanın öteki küçük dosyaları da buraya yazılır).
+#[cfg(target_os = "linux")]
+pub fn folder() -> Option<PathBuf> {
+    path().and_then(|p| p.parent().map(|dir| dir.to_path_buf()))
+}
+
 impl Settings {
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();

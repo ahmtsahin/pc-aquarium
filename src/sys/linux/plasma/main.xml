@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+  <kcfgfile name=""/>
+
+  <!-- Written by the PC Aquarium app. -->
+  <group name="General">
+    <entry name="Body" type="String">
+      <label>The file next to main.qml that does the work</label>
+      <default></default>
+    </entry>
+    <entry name="Lock" type="String">
+      <label>A file that the app keeps locked for as long as it runs</label>
+      <default></default>
+    </entry>
+    <entry name="Token" type="UInt">
+      <label>A number that changes every time the app asks for this wallpaper</label>
+      <default>0</default>
+    </entry>
+    <entry name="Previous" type="String">
+      <label>The wallpaper type to go back to</label>
+      <default></default>
+    </entry>
+  </group>
+
+</kcfg>

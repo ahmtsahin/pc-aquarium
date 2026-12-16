@@ -10,6 +10,7 @@ use crate::sys::screens::{Rect, Screen};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use x11rb::connection::Connection;
+use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt as _, ImageFormat, ImageOrder, MapState, PropMode, StackMode, Window};
 use x11rb::rust_connection::RustConnection;
@@ -30,6 +31,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_DESKTOP,
+        _NET_WM_WINDOW_OPACITY,
         _NET_CURRENT_DESKTOP,
         _NET_CLIENT_LIST_STACKING,
         _NET_ACTIVE_WINDOW,
@@ -287,6 +289,98 @@ pub fn covering_windows(own: Window) -> Vec<(i32, i32, i32, i32)> {
     out
 }
 
+/// Pencere yöneticisi ekranı şu an kendisi mi birleştiriyor (compositing)? Birleştirirken bütün üst
+/// düzey pencereler ekran dışındaki birer resme yönlendirilmiştir; böyle bir resmi olmayan
+/// pencereninkini sunucu vermez. (Birleştiricinin sahip olduğu `_NET_WM_CM_Sn` seçimi de bunu
+/// söyler ama geç: KWin onu birleştirme durduktan birkaç saniye sonra bırakır.)
+pub fn composited(win: Window) -> bool {
+    let Some(s) = session() else { return false };
+    let Ok(picture) = s.conn.generate_id() else { return false };
+    let named = s.conn.composite_name_window_pixmap(s.top_level(win), picture).ok().is_some_and(|c| c.check().is_ok());
+    if named {
+        let _ = s.conn.free_pixmap(picture);
+    }
+    named
+}
+
+/// KDE Plasma'nın masaüstü pencereleri: her ekranınki ayrıdır. Simgeler de duvar kâğıdı da bu
+/// pencerenin içindedir.
+fn plasma_desktops(s: &Session) -> Vec<Window> {
+    let class = u32::from(AtomEnum::WM_CLASS);
+    s.values(s.root, s.atoms._NET_CLIENT_LIST_STACKING).into_iter().filter(|w| s.is_desktop(*w) && s.text(*w, class).contains("plasmashell")).collect()
+}
+
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Altındaki akvaryum görünsün diye Plasma'nın masaüstü pencerelerine verilen opaklık: %99.
+///
+/// KWin, masaüstü türündeki pencereleri saydam yerleri olsa da opak sayar ("masaüstünün altında
+/// pencere olmaz") ve o yerleri siyah gösterir. Opaklığı %100'ün altında olan bir pencereyi ise
+/// türüne bakmadan altındakilerle karıştırır ve o zaman saydam yerlerden alttaki pencere görünür.
+/// Simgeler bundan etkilenmiş gibi durmaz: %1'lik fark göze görünmez.
+///
+/// Değer tam yüzde olmalıdır. KWin, pencere etkinleştiğinde ve etkinliğini yitirdiğinde opaklığı
+/// tam yüzdeye yuvarlar: %99,9 ilk odak değişiminde %100 olur ve masaüstü kararırdı.
+const SEE_THROUGH: u32 = (u32::MAX as u64 * 99 / 100) as u32;
+
+/// Plasma'nın `over` ile kesişen masaüstü pencereleri altlarını göstersin (`Some`), ya da hepsi
+/// eski hâline dönsün (`None`). Plasma yeniden başlarsa pencereleri yenilenir; KWin de bu değeri
+/// yalnızca ekranı birleştirirken okur: akvaryum masaüstünün altındayken düzenli olarak yinelenir.
+pub fn see_through(over: Option<Rect>) {
+    let Some(s) = session() else { return };
+    for win in plasma_desktops(s) {
+        match over {
+            Some(rect) => {
+                if s.rect(win).is_some_and(|r| overlap(r, rect)) {
+                    let _ = s.conn.change_property32(PropMode::REPLACE, win, s.atoms._NET_WM_WINDOW_OPACITY, AtomEnum::CARDINAL, &[SEE_THROUGH]);
+                }
+            }
+            None => {
+                let _ = s.conn.delete_property(win, s.atoms._NET_WM_WINDOW_OPACITY);
+            }
+        }
+    }
+    let _ = s.conn.flush();
+}
+
+/// 32 bitlik piksellerden (alfa, kırmızı, yeşil, mavi) kaçı tümüyle saydam? `lsb`: baytlar en
+/// az anlamlısından mı başlıyor?
+fn clear_pixels(data: &[u8], lsb: bool) -> usize {
+    data.chunks_exact(4).filter(|p| p[if lsb { 3 } else { 0 }] == 0).count()
+}
+
+/// Plasma'nın `rect` ile kesişen masaüstü pencerelerinin ne kadarı saydam (0..1)? Birden çoksa en
+/// az saydam olanınki verilir. Duvar kâğıdı bir resim ya da düz renkse 0'dır; bizim duvar kâğıdı
+/// türümüz açıkken simgelerin ve araçların dışında kalan her yerdir. Pencere yoksa ya da içeriği
+/// alınamıyorsa `None`.
+pub fn plasma_clear_share(rect: Rect) -> Option<f32> {
+    /// Pencerenin bu kadar satırına bakılır: 1920x1080 bir ekranda 70 KB.
+    const ROWS: i32 = 9;
+    let s = session()?;
+    let mut least: Option<f32> = None;
+    for win in plasma_desktops(s) {
+        let Some(place) = s.rect(win).filter(|r| overlap(*r, rect)) else { continue };
+        let depth = s.conn.get_geometry(win).ok()?.reply().ok()?.depth;
+        let share = if depth != 32 {
+            // Saydamlığı olmayan bir pencere altını gösteremez.
+            0.0
+        } else {
+            let rows: Vec<_> = (0..ROWS).filter_map(|i| s.conn.get_image(ImageFormat::Z_PIXMAP, win, 0, (place.3 * (2 * i + 1) / (2 * ROWS)) as i16, place.2 as u16, 1, !0).ok()).collect();
+            let (mut clear, mut all) = (0, 0);
+            for row in rows {
+                let data = row.reply().ok()?.data;
+                clear += clear_pixels(&data, s.lsb);
+                all += data.len() / 4;
+            }
+            clear as f32 / all.max(1) as f32
+        };
+        least = Some(least.map_or(share, |l| l.min(share)));
+    }
+    least
+}
+
 /// İmlecin altında ne var?
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Over {
@@ -379,4 +473,38 @@ pub fn describe(win: Window) -> String {
         None => String::new(),
     };
     format!("X11 0x{win:x} [{place}] | {}{order}", if manager.is_empty() { "-" } else { manager.as_str() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_see_through_opacity_survives_rounding_to_whole_percents() {
+        // KWin'in hesabı: yüzde = yuvarla(değer / 0xffffffff * 100).
+        let opacity = SEE_THROUGH as f64 / u32::MAX as f64;
+        assert_eq!((opacity * 100.0).round(), 99.0);
+        assert!(((opacity * 100.0).round() / 100.0 - opacity).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_fully_transparent_pixels_count_as_clear() {
+        // Mavi, yeşil, kırmızı, alfa (en az anlamlı bayt önce): saydam, yarı saydam gölge, opak
+        // siyah, renk baytları dolu ama yine saydam.
+        let row = [0, 0, 0, 0, 0, 0, 0, 120, 0, 0, 0, 255, 9, 9, 9, 0];
+        assert_eq!(clear_pixels(&row, true), 2);
+        // Alfa, kırmızı, yeşil, mavi (en anlamlı bayt önce).
+        let row = [0, 0, 0, 0, 120, 0, 0, 0, 255, 0, 0, 0];
+        assert_eq!(clear_pixels(&row, false), 1);
+        assert_eq!(clear_pixels(&[], true), 0);
+    }
+
+    #[test]
+    fn desktops_beside_the_aquarium_are_left_alone() {
+        let (left, right) = ((0, 0, 1920, 1080), (1920, 0, 2560, 1440));
+        assert!(overlap(left, left) && overlap(left, (0, 0, 4480, 1440)) && overlap(right, (0, 0, 4480, 1440)));
+        assert!(!overlap(left, right) && !overlap(right, left));
+        assert!(!overlap(left, (0, 1080, 1920, 1080)));
+        assert!(overlap((-1280, -200, 1280, 1024), (-1, 0, 2, 2)));
+    }
 }

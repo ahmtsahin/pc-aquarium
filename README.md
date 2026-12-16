@@ -221,14 +221,16 @@ Download it from the [latest release](../../releases/latest). There is nothing t
 
 Linux support is new. It was written and tested on Ubuntu 26.04 without a Linux desktop at hand:
 in headless X11 sessions (Openbox, i3 and no window manager, with the Xfce panel as the tray), in
-a headless Weston session, and under Mutter, the window manager of GNOME. What the table says about
-other desktops is how they are expected to behave; reports from real desktops are welcome.
+a headless Weston session, and under Mutter, the window manager of GNOME; the KDE Plasma part in a
+headless Plasma 5.27 session on Debian 12. What the table says about other desktops is how they
+are expected to behave; reports from real desktops are welcome.
 
 | | |
 |---|---|
 | **Window and fullscreen** | Native on Wayland and on X11. |
 | **Live wallpaper** | A window of the "desktop" type, which window managers keep under every other window. It is an X11 window; in a Wayland session it goes through XWayland, and the app restarts itself when you switch between wallpaper and window, so that each one uses the right system. |
-| **Desktop icons** | On GNOME (with a desktop icons extension, as Ubuntu has), Cinnamon and Budgie the icons are a layer of their own and stay visible above the aquarium. On KDE Plasma, Xfce, MATE and LXQt the desktop draws its icons and its wallpaper in one window, so the aquarium goes on top of it and covers the icons (not tried on those yet). |
+| **Desktop icons** | On GNOME (with a desktop icons extension, as Ubuntu has), Cinnamon and Budgie the icons are a layer of their own and stay visible above the aquarium. On KDE Plasma 5 they stay visible too, in another way: see the next row. Xfce, MATE and LXQt draw their icons and their wallpaper in one window, so there the aquarium goes on top of it and covers the icons (not tried on those yet). |
+| **KDE Plasma** | Plasma also draws its icons and its wallpaper in one window, but it lets a wallpaper be a small program. On Plasma 5 in an X11 session the app uses that: it puts a wallpaper type named "PC Aquarium" into your home folder (`~/.local/share/plasma/wallpapers/com.pcaquarium.wallpaper`) and switches the screens it is shown on to that type. It draws nothing, so the aquarium, in its own window under Plasma's desktop, shows through behind the icons. Your own wallpaper setting comes back when you leave wallpaper mode or quit, and within a few seconds if the app is killed; if the session ends first, the wallpaper type puts it back by itself at the next login, after 20 seconds without the aquarium. This needs the window manager's compositing, which is on by default. Without it, on Plasma 6 and in Wayland sessions, the aquarium covers the icons. `--wallpaper-strategy above` asks for that everywhere and leaves Plasma's settings alone. |
 | **Tiling window managers** | Where the window manager has no desktop layer (i3, dwm) the aquarium is put at the very bottom, outside its management. Wayland compositors without such a layer for X11 windows (Sway, Hyprland) cannot show it as a wallpaper; there it runs as a window or fullscreen. |
 | **Tray icon** | A StatusNotifierItem, shown by KDE Plasma, Xfce, Cinnamon, MATE, LXQt, Budgie, Waybar, and by GNOME with the AppIndicator extension (Ubuntu has it out of the box). Where there is no tray, the wallpaper takes the keyboard instead: click the desktop, then press <kbd>W</kbd> for a window or <kbd>Q</kbd> to quit. |
 | **Mouse as a wallpaper** | Clicks and hovering work wherever the pointer reaches the aquarium. Under GNOME's desktop icons on Wayland it does not: the icon layer takes the pointer. |
@@ -303,7 +305,7 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 18,000 lines (2,400 of them the Linux layer), plus ~900 lines of Objective-C (`src/sys/macos.m`) and ~970 lines of WGSL shaders |
+| **Language** | Rust, about 19,500 lines (3,300 of them the Linux layer), plus ~950 lines of Objective-C (`src/sys/macos.m`) and ~970 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
