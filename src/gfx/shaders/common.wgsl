@@ -46,13 +46,3 @@ fn water_radiance(dir: vec3<f32>) -> vec3<f32> {
     c = c + G.sun_col.rgb * G.sun_dir.w * (0.035 * pow(s, 5.0) + 0.2 * pow(s, 48.0)) * smoothstep(-0.1, 0.4, up);
     return c;
 }
-
-// Piksel ve kare numarasından 0..1 arası gürültü. Tam sayılarla çalışır: sin() tabanlı
-// gürültü büyük sayılarda duyarlığını yitirip düzenli çizgiler üretir, bu üretmez.
-fn pixel_noise(px: vec2<f32>, frame: f32) -> f32 {
-    let p = vec2<u32>(px);
-    var x = p.x * 1664525u + p.y * 1013904223u + u32(frame) * 747796405u + 2891336453u;
-    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-    x = (x >> 22u) ^ x;
-    return f32(x >> 8u) * (1.0 / 16777216.0);
-}

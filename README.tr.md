@@ -64,6 +64,12 @@ Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi g�
 | `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 
+Panelde ↓ indirme, ↑ yükleme hızıdır. Windows'ta performans sayaçları varsa ekran kartını bir
+**denizanası** temsil eder. Yük arttıkça daha sık kasılır, ayrılmış video belleği doldukça pembe
+ışık yükselir. Üstüne gelince en etkin beş program listelenir ve balıkları vurgulanır. Kart ve her
+program için en yoğun motor gösterildiğinden yüzdeler toplanmaz. Birden çok kart varsa ayrılmış
+belleği en büyük olan izlenir. Örnek veride (`--demo`) her platformda görülebilir.
+
 Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
 (sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
 akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
@@ -144,8 +150,8 @@ gündüzden geceye döner.
 | `--demo` | Örnek veriyle çalışır |
 | `--labels big\|all\|off`, `--no-panel` | Etiketler ve panel |
 | `--hour 0-24` | Günün saatini sabitler |
-| `--fps N` | Kare sınırı (duvar kâğıdında varsayılan 30); ekranın yenileme hızının tam bölenine oturtulur |
-| `--scale 0.3-1` | Sahne çizim ölçeği; yavaş ekran kartlarında düşür (yetişemezse kendisi de düşürür) |
+| `--fps N` | Otomatik kare sınırını değiştirir. Pencere ve tam ekranda etkileşim sırasında 60, 3 saniye boşta kalınca 30 kare/sn hedeflenir. Duvar kâğıdında ve ekran koruyucuda varsayılan 30 kare/sn. Mümkünse ekranın yenileme hızına kilitlenir. |
+| `--scale 0.3-1` | Sahnenin çizim ölçeğini sabitler. Varsayılan ölçek pencere boyutuna bağlıdır ve kare hızı düşünce değişmez. Büyük ekranlarda tam çözünürlük için `--scale 1` kullanılır. |
 | `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse sistemin görüntüleme dili |
 | `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
 | `/s` | Ekran koruyucu: dosyayı `pc-aquarium.scr` adıyla kopyalayıp sağ tık → Yükle |

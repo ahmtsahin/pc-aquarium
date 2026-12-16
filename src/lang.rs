@@ -201,12 +201,19 @@ texts! {
     Aquarium: "AQUARIUM", "AKVARYUM", "AQUARIUM", "AQUARIUM", "ACUARIO", "ACQUARIO", "AQUÁRIO", "АКВАРИУМ";
     Demo: "DEMO", "DEMO", "DEMO", "DÉMO", "DEMO", "DEMO", "DEMO", "ДЕМО";
     Cpu: "CPU", "İşlemci", "CPU", "Processeur", "CPU", "CPU", "CPU", "ЦП";
+    Network: "Network", "Ağ", "Netzwerk", "Réseau", "Red", "Rete", "Rede", "Сеть";
+    Vram: "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "Видеопамять";
+    Jelly: "GPU jellyfish", "GPU denizanası", "GPU-Qualle", "Méduse GPU", "Medusa GPU", "Medusa GPU", "Água-viva GPU", "Медуза GPU";
+    GpuHint: "Pulse · GPU    Pink fill · VRAM", "Nabız · GPU    Pembe dolgu · VRAM", "Puls · GPU    Rosa Füllung · VRAM", "Pulsation · GPU    Niveau rose · VRAM", "Pulso · GPU    Nivel rosa · VRAM", "Pulsazioni · GPU    Livello rosa · VRAM", "Pulso · GPU    Nível rosa · VRAM", "Пульс — нагрузка, розовый цвет — память";
     Memory: "Memory", "Bellek", "Arbeitsspeicher", "Mémoire", "Memoria", "Memoria", "Memória", "Память";
     Connections: "Connections", "Bağlantı", "Verbindungen", "Connexions", "Conexiones", "Connessioni", "Conexões", "Соединения";
     NoConnections: "none", "yok", "keine", "aucune", "ninguna", "nessuna", "nenhuma", "нет";
     StatsLine: "{} processes  ·  {} fish  ·  {} connections", "{} süreç  ·  {} balık  ·  {} bağlantı", "{} Prozesse  ·  {} Fische  ·  {} Verbindungen", "{} processus  ·  {} poissons  ·  {} connexions", "{} procesos  ·  {} peces  ·  {} conexiones", "{} processi  ·  {} pesci  ·  {} connessioni", "{} processos  ·  {} peixes  ·  {} conexões", "Процессы: {}  ·  Рыбы: {}  ·  Соединения: {}";
     UnitGb: "GB", "GB", "GB", "Go", "GB", "GB", "GB", "ГБ";
     UnitMb: "MB", "MB", "MB", "Mo", "MB", "MB", "MB", "МБ";
+    UnitKb: "KB", "KB", "KB", "ko", "KB", "KB", "KB", "КБ";
+    UnitB: "B", "B", "B", "o", "B", "B", "B", "Б";
+    PerSec: "/s", "/sn", "/s", "/s", "/s", "/s", "/s", "/с";
 
     // --- bilgi kartları
     ProcessCount: "{} processes", "{} süreç", "{} Prozesse", "{} processus", "{} procesos", "{} processi", "{} processos", "процессов: {}";

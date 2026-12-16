@@ -64,8 +64,12 @@ const SHADER_TIME_WRAP: f64 = 32768.0;
 /// Elle seçilebilen gün saatleri: (saat, adı).
 const TIMES: [(f32, Msg); 4] = [(7.1, Msg::TimeMorning), (13.0, Msg::TimeNoon), (18.9, Msg::TimeSunset), (23.5, Msg::TimeNight)];
 
-/// Çözünürlüğe göre başlangıç çizim ölçeği: çok büyük ekranlarda sahne biraz küçük çizilir.
-pub fn default_scale(w: u32, h: u32) -> f32 {
+/// Ölçek yalnızca çıktı boyutuna ve --scale seçimine bağlıdır. FPS değişimleri
+/// sahnenin çözünürlüğünü etkilemez.
+fn scene_scale(w: u32, h: u32, requested: Option<f32>) -> f32 {
+    if let Some(scale) = requested {
+        return scale;
+    }
     let pixels = (w as f32 * h as f32).max(1.0);
     (2_800_000.0 / pixels).sqrt().clamp(0.5, 1.0)
 }
@@ -95,7 +99,7 @@ pub struct Core {
     pub hud_area: Option<(i32, i32, i32, i32)>,
     /// Dondurulmuşken zaman ilerlemez (duvar kâğıdı öz sınaması için).
     pub frozen: bool,
-    pub render_scale: f32,
+    scale_override: Option<f32>,
     lists: Vec<Vec<FishInstance>>,
     bubbles: Vec<BubbleInstance>,
     known: HashMap<String, String>,
@@ -118,8 +122,7 @@ impl Core {
         drop(assets);
         drop(scenery);
         sys::memory_mark("üretim verisi bırakıldı", "generation data released");
-        let render_scale = opts.scale.unwrap_or_else(|| default_scale(w, h));
-        renderer.resize(&gpu, w, h, render_scale);
+        renderer.resize(&gpu, w, h, scene_scale(w, h, opts.scale));
         let world = World::new(opts.seed, w.max(1) as f32 / h.max(1) as f32, obstacles, anemone);
         let mut hud = Hud::new();
         hud.labels = opts.labels;
@@ -149,7 +152,7 @@ impl Core {
             wallpaper_keys: false,
             hud_area: None,
             frozen: false,
-            render_scale,
+            scale_override: opts.scale,
             lists: Vec::new(),
             bubbles: Vec::new(),
             known: HashMap::new(),
@@ -235,14 +238,8 @@ impl Core {
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
-        self.renderer.resize(&self.gpu, w, h, self.render_scale);
+        self.renderer.resize(&self.gpu, w, h, scene_scale(w, h, self.scale_override));
         self.world.set_aspect(w.max(1) as f32 / h.max(1) as f32);
-    }
-
-    pub fn set_render_scale(&mut self, k: f32) {
-        self.render_scale = k.clamp(0.3, 1.0);
-        let (w, h) = self.out_size();
-        self.renderer.resize(&self.gpu, w, h, self.render_scale);
     }
 
     fn camera(&self) -> Camera {
@@ -254,6 +251,9 @@ impl Core {
     pub fn screen_pos_of(&self, key: &str) -> Option<(f32, f32)> {
         let (w, h) = self.out_size();
         let cam = self.camera();
+        if key == "gpu" {
+            return cam.project(self.world.jelly()?.0, w as f32, h as f32).map(|p| (p.0.x, p.0.y));
+        }
         let f = self.world.fish.iter().find(|f| f.info.key.eq_ignore_ascii_case(key))?;
         cam.project(f.pos, w as f32, h as f32).map(|p| (p.0.x, p.0.y))
     }
@@ -339,7 +339,8 @@ impl Core {
         // Panelin üstündeyken arkasındaki balık seçilmez; imleç bir bayrağın üstündeyse o
         // ülkeye bağlı balıklar vurgulanır.
         let over_panel = self.hud.over_panel(self.cursor);
-        self.world.hovered = if over_panel { None } else { self.cursor.and_then(|c| self.world.pick(&cam, c.0, c.1, w as f32, h as f32)) };
+        self.world.jelly_hover = !over_panel && self.cursor.is_some_and(|c| self.world.over_jelly(&cam, c.0, c.1, w as f32, h as f32));
+        self.world.hovered = if over_panel || self.world.jelly_hover { None } else { self.cursor.and_then(|c| self.world.pick(&cam, c.0, c.1, w as f32, h as f32)) };
         self.world.highlight = match self.hud.flag_hover {
             Some(hud::FlagHover::Country(code)) if over_panel => Some(code),
             _ => None,
@@ -440,5 +441,20 @@ impl Core {
         let mut p = hit(-1.5);
         p.y = p.y.min(SURFACE_Y - 0.4).max(floor_height(p.x, p.z) + 0.6);
         self.world.feed(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scene_scale;
+
+    #[test]
+    fn scene_scale_follows_output_size_or_explicit_override() {
+        assert_eq!(scene_scale(1280, 720, None), 1.0);
+        assert_eq!(scene_scale(1920, 1080, None), 1.0);
+        let large = scene_scale(3840, 2160, None);
+        assert!((large * large * 3840.0 * 2160.0 - 2_800_000.0).abs() < 1.0);
+        assert_eq!(scene_scale(3840, 2160, Some(1.0)), 1.0);
+        assert_eq!(scene_scale(1280, 720, Some(0.75)), 0.75);
     }
 }

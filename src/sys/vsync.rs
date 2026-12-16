@@ -217,8 +217,9 @@ fn run(shared: &Shared, wake: impl Fn()) {
         let gap = last.map(|t| now.duration_since(t).as_secs_f32());
         last = Some(now);
         let healthy = shared.healthy.load(Ordering::Relaxed);
-        // Art arda iki bekleme arası bir yenilemeden çok kısaysa bileştirici bekletmiyor demektir.
-        let bad = !ok || gap.map(|g| g < period * 0.3).unwrap_or(false);
+        // DwmFlush hemen dönebilir ya da ekranın bildirdiğinden çok daha seyrek uyanabilir.
+        // İkisi de sürerse kare hızını zamanlayıcı yönetsin.
+        let bad = !ok || gap.is_some_and(|g| g < period * 0.3 || g > period * 2.5);
         if bad {
             good_run = 0;
             bad_run += 1;

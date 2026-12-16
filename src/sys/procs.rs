@@ -13,9 +13,7 @@ use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::Duration;
-#[cfg(target_os = "macos")]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -275,6 +273,10 @@ struct MacProc {
 }
 
 pub struct Sampler {
+    networks: sysinfo::Networks,
+    network_time: Option<Instant>,
+    #[cfg(windows)]
+    gpu: Option<super::gpu::Monitor>,
     sys: System,
     geo: Option<Geo>,
     cores: f32,
@@ -439,6 +441,10 @@ impl Sampler {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
         Sampler {
             sys,
+            networks: sysinfo::Networks::new(),
+            network_time: None,
+            #[cfg(windows)]
+            gpu: super::gpu::Monitor::new(),
             geo: Geo::load(),
             cores,
             prev_conns: HashSet::new(),
@@ -493,6 +499,23 @@ impl Sampler {
         let first = self.first;
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
+        self.networks.refresh(true);
+        let now = Instant::now();
+        let traffic = self.network_time.replace(now).and_then(|last| {
+            let seconds = now.duration_since(last).as_secs_f32();
+            let mut rates = super::Traffic::default();
+            if seconds <= 0.0 || self.networks.is_empty() {
+                return None;
+            }
+            for (name, data) in &self.networks {
+                if matches!(name.as_str(), "lo" | "lo0") || name.starts_with("Loopback Pseudo-Interface") {
+                    continue;
+                }
+                rates.down += data.received() as f32 / seconds;
+                rates.up += data.transmitted() as f32 / seconds;
+            }
+            Some(rates)
+        });
 
         // Bağlantılar: süreç başına ülke sayımı ve yeni açılanlar.
         let conns = self.connections();
@@ -641,12 +664,25 @@ impl Sampler {
 
         // Okunaklı adlar her ölçümde geçerli dile göre seçilir: dil değişince adlar da değişir.
         let lang = crate::lang::current();
+        #[cfg(windows)]
+        let mut gpu = self.gpu.as_mut().and_then(|m| m.sample());
+        #[cfg(windows)]
+        if let Some(data) = &mut gpu {
+            for e in &school {
+                data.program(e, &[e.pid]);
+            }
+        }
         let mut solo: Vec<ProcEntry> = groups
             .into_iter()
             .map(|(key, g)| {
                 let (conns, countries, fresh) = net_of(&g.pids);
                 let detail = friendly(&key).map(|n| n.get(lang)).unwrap_or("").to_string();
-                ProcEntry { category: categorize(&key), key, name: g.name, detail, school: false, mem_mb: g.mem as f32 / 1048576.0, cpu: g.cpu, procs: g.procs, pid: g.top_pid, conns, countries, fresh }
+                let entry = ProcEntry { category: categorize(&key), key, name: g.name, detail, school: false, mem_mb: g.mem as f32 / 1048576.0, cpu: g.cpu, procs: g.procs, pid: g.top_pid, conns, countries, fresh };
+                #[cfg(windows)]
+                if let Some(data) = &mut gpu {
+                    data.program(&entry, &g.pids);
+                }
+                entry
             })
             .collect();
         // İlk ölçümden sonra açılan programlar küçük de olsalar kendi balıklarını alır:
@@ -683,6 +719,11 @@ impl Sampler {
 
         Snapshot {
             entries: solo,
+            traffic,
+            #[cfg(windows)]
+            gpu: gpu.map(|data| data.finish()),
+            #[cfg(not(windows))]
+            gpu: None,
             cpu_total: self.sys.global_cpu_usage(),
             mem_used_gb: self.sys.used_memory() as f32 / 1073741824.0,
             mem_total_gb: self.sys.total_memory() as f32 / 1073741824.0,
@@ -765,6 +806,22 @@ mod tests {
         assert_eq!(service_from_cmd(&cmd("C:\\Windows\\system32\\svchost.exe -k netsvcs -p -s Schedule")), "Schedule");
         assert_eq!(service_from_cmd(&cmd("C:\\Windows\\system32\\svchost.exe -k DcomLaunch -p")), "DcomLaunch");
         assert_eq!(service_from_cmd(&[]), "");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires Windows GPU performance counters and a network adapter"]
+    fn live_gpu_and_network() {
+        let mut sampler = Sampler::new();
+        assert!(sampler.sample().traffic.is_none());
+        std::thread::sleep(Duration::from_secs(1));
+        let snapshot = sampler.sample();
+        let net = snapshot.traffic.unwrap();
+        let gpu = snapshot.gpu.unwrap();
+        println!("{} GPU {:?}% VRAM {:?}/{} MB, {} programs, network {net:?}", gpu.name, gpu.load, gpu.used_mb, gpu.total_mb, gpu.programs.len());
+        assert!((0.0..=100.0).contains(&gpu.load.unwrap()));
+        assert!((0.0..=1.0).contains(&gpu.fill().unwrap()));
+        assert!(net.down >= 0.0 && net.up >= 0.0);
     }
 
     #[test]

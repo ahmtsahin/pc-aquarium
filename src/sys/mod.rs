@@ -2,6 +2,8 @@
 
 pub mod demo;
 pub mod geo;
+#[cfg(windows)]
+mod gpu;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -155,8 +157,42 @@ impl ProcEntry {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct GpuStats {
+    pub name: String,
+    pub load: Option<f32>,
+    pub used_mb: Option<f32>,
+    pub total_mb: f32,
+    pub programs: Vec<GpuProgram>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GpuProgram {
+    pub key: String,
+    pub title: String,
+    pub load: f32,
+}
+
+impl GpuStats {
+    pub fn fill(&self) -> Option<f32> {
+        self.used_mb.filter(|_| self.total_mb > 0.0).map(|mb| (mb / self.total_mb).clamp(0.0, 1.0))
+    }
+
+    pub fn active(&self, key: &str) -> bool {
+        self.programs.iter().take(5).any(|p| p.key == key)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Traffic {
+    pub down: f32,
+    pub up: f32,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub entries: Vec<ProcEntry>,
+    pub gpu: Option<GpuStats>,
+    pub traffic: Option<Traffic>,
     pub cpu_total: f32,
     pub mem_used_gb: f32,
     pub mem_total_gb: f32,
