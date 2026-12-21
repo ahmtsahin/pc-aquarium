@@ -42,30 +42,35 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
     col.b = textureSampleLevel(hdr_tex, samp_lin, uv - ca, 0.0).b;
 
     // Hacimsel ışık hüzmeleri: bakış ışını boyunca yürüyüp hüzme maskesini topla.
-    let px = vec2<i32>(in.uv * G.screen.xy);
-    let depth = textureLoad(depth_tex, px, 0);
-    let ndc = vec4<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0, depth, 1.0);
-    let wp4 = G.inv_view_proj * ndc;
-    let wp = wp4.xyz / wp4.w;
+    // Renkle aynı kırılmayı uygula; siluetlerde dört MSAA örneğinin de payını koru.
+    let px = vec2<i32>(clamp(uv * G.screen.xy, vec2<f32>(0.0), G.screen.xy - 1.0));
+    let depth = vec4<f32>(textureLoad(depth_tex, px, 0), textureLoad(depth_tex, px, 1),
+                          textureLoad(depth_tex, px, 2), textureLoad(depth_tex, px, 3));
+    let near = G.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
     let ro = G.cam_pos.xyz;
-    let full = wp - ro;
-    let dist = min(length(full), 75.0);
-    let rd = normalize(full);
-    // Adım kaydırması her pikselde ve her karede farklıdır: az adımın izi, düzenli çizgiler
-    // yerine gözün ortalamasını aldığı ince bir kumlanmaya dönüşür.
-    let frame = floor(t * 60.0);
-    let jitter = pixel_noise(in.pos.xy, frame);
+    let ray = near.xyz - ro * near.w;
+    let rd = normalize(ray);
+    let dist = length(ray) / (near.w + G.inv_view_proj[2].w * depth);
+
+    // Aralıkları kameraya sabitle. Derinlik değişince yalnızca görünür uzunluk
+    // değişir; her ışının örnekleri baştan sona kayıp çizgi ve kumlanma üretmez.
     var acc = 0.0;
-    let steps = 16;
-    for (var i = 0; i < steps; i = i + 1) {
-        let s = (f32(i) + jitter) / f32(steps);
-        let p = ro + rd * (dist * s);
+    var start = 0.0;
+    for (var i = 1; i <= 16; i = i + 1) {
+        let u = f32(i) / 16.0;
+        let end = u * (24.0 + 51.0 * u);
+        let span = end - start;
+        let visible = clamp(dist - start, vec4<f32>(0.0), vec4<f32>(span));
+        let weight = dot(visible, vec4<f32>(0.25));
+        if (weight <= 0.0) { break; }
+        let d = start + 0.5 * span;
+        let p = ro + rd * d;
         let below = max(G.amb_up.w - p.y, 0.0);
         let sh = shaft(p);
-        let fog = exp(-max(dist * s - G.water_mid.w, 0.0) * G.absorb.g);
-        acc = acc + sh * sh * exp(-below * 0.085) * fog * step(p.y, G.amb_up.w);
+        let fog = max(d - G.water_mid.w, 0.0) * G.absorb.g;
+        acc += weight * sh * sh * exp(-below * 0.085 - fog);
+        start = end;
     }
-    acc = acc * dist / f32(steps);
     let toward_sun = pow(max(dot(rd, -G.sun_dir.xyz), 0.0), 3.0);
     col = col + G.sun_col.rgb * vec3<f32>(0.5, 0.92, 1.0) * G.sun_dir.w * acc * G.misc.z * 0.011 * (0.55 + 0.9 * toward_sun);
 
@@ -73,10 +78,5 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
 
     col = tonemap(col * G.misc.w);
     col = col * (1.0 - dot(c, c) * 0.5);
-    // Çok hafif kumlanma, ekranın gördüğü (gama) uzayda eklenir: koyu tonlarda da açık tonlarda
-    // da aynı incelikte kalır ve yumuşak geçişlerdeki basamaklanmayı örter.
-    let grain = pixel_noise(in.pos.xy, frame + 7.0) - 0.5;
-    let shown = pow(max(col, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) + vec3<f32>(grain * 0.011);
-    col = pow(max(shown, vec3<f32>(0.0)), vec3<f32>(2.2));
     return vec4<f32>(col, 1.0);
 }

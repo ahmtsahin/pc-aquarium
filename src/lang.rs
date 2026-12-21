@@ -201,12 +201,20 @@ texts! {
     Aquarium: "AQUARIUM", "AKVARYUM", "AQUARIUM", "AQUARIUM", "ACUARIO", "ACQUARIO", "AQUÁRIO", "АКВАРИУМ";
     Demo: "DEMO", "DEMO", "DEMO", "DÉMO", "DEMO", "DEMO", "DEMO", "ДЕМО";
     Cpu: "CPU", "İşlemci", "CPU", "Processeur", "CPU", "CPU", "CPU", "ЦП";
+    Network: "Network", "Ağ", "Netzwerk", "Réseau", "Red", "Rete", "Rede", "Сеть";
+    Vram: "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "VRAM", "Видеопамять";
+    GpuMemory: "GPU memory", "GPU belleği", "GPU-Speicher", "Mémoire GPU", "Memoria GPU", "Memoria GPU", "Memória da GPU", "Память GPU";
+    Jelly: "GPU jellyfish", "GPU denizanası", "GPU-Qualle", "Méduse GPU", "Medusa GPU", "Medusa GPU", "Água-viva GPU", "Медуза GPU";
+    GpuHint: "Pulse · GPU load    Pink fill · memory", "Nabız · GPU yükü    Pembe dolgu · bellek", "Puls · GPU-Last    Rosa Füllung · Speicher", "Pulsation · charge GPU    Niveau rose · mémoire", "Pulso · carga de GPU    Nivel rosa · memoria", "Pulsazioni · carico GPU    Livello rosa · memoria", "Pulso · uso da GPU    Nível rosa · memória", "Пульс — нагрузка, розовый цвет — память";
     Memory: "Memory", "Bellek", "Arbeitsspeicher", "Mémoire", "Memoria", "Memoria", "Memória", "Память";
     Connections: "Connections", "Bağlantı", "Verbindungen", "Connexions", "Conexiones", "Connessioni", "Conexões", "Соединения";
     NoConnections: "none", "yok", "keine", "aucune", "ninguna", "nessuna", "nenhuma", "нет";
     StatsLine: "{} processes  ·  {} fish  ·  {} connections", "{} süreç  ·  {} balık  ·  {} bağlantı", "{} Prozesse  ·  {} Fische  ·  {} Verbindungen", "{} processus  ·  {} poissons  ·  {} connexions", "{} procesos  ·  {} peces  ·  {} conexiones", "{} processi  ·  {} pesci  ·  {} connessioni", "{} processos  ·  {} peixes  ·  {} conexões", "Процессы: {}  ·  Рыбы: {}  ·  Соединения: {}";
     UnitGb: "GB", "GB", "GB", "Go", "GB", "GB", "GB", "ГБ";
     UnitMb: "MB", "MB", "MB", "Mo", "MB", "MB", "MB", "МБ";
+    UnitKb: "KB", "KB", "KB", "ko", "KB", "KB", "KB", "КБ";
+    UnitB: "B", "B", "B", "o", "B", "B", "B", "Б";
+    PerSec: "/s", "/sn", "/s", "/s", "/s", "/s", "/s", "/с";
 
     // --- bilgi kartları
     ProcessCount: "{} processes", "{} süreç", "{} Prozesse", "{} processus", "{} procesos", "{} processi", "{} processos", "процессов: {}";

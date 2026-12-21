@@ -205,6 +205,29 @@ impl Hud {
         }
     }
 
+    fn rate(&self, mut bytes: f32) -> String {
+        let mut unit = Msg::UnitB;
+        for larger in [Msg::UnitKb, Msg::UnitMb, Msg::UnitGb] {
+            if bytes < 1024.0 { break; }
+            bytes /= 1024.0;
+            unit = larger;
+        }
+        let decimals = usize::from(bytes < 100.0 && unit != Msg::UnitB);
+        format!("{} {}{}", self.num(bytes, decimals), self.t(unit), self.t(Msg::PerSec))
+    }
+
+    fn gpu_memory_label(&self, gpu: &crate::sys::GpuStats) -> &'static str {
+        self.t(if gpu.shared { Msg::GpuMemory } else { Msg::Vram })
+    }
+
+    fn gpu_memory(&self, gpu: &crate::sys::GpuStats) -> String {
+        match gpu.used_mb {
+            Some(mb) if gpu.total_mb > 0.0 => format!("{} / {} {}", self.num(mb / 1024.0, 1), self.num(gpu.total_mb / 1024.0, 1), self.t(Msg::UnitGb)),
+            Some(mb) => self.mem(mb),
+            None => "—".into(),
+        }
+    }
+
     pub fn say(&mut self, text: String) {
         self.notice = Some((text, 2.6));
     }
@@ -254,7 +277,6 @@ impl Hud {
         if !p.has_font() {
             return;
         }
-        self.draw_labels(p, v);
         if self.panel {
             self.draw_panel(p, flags, v);
         } else {
@@ -262,6 +284,7 @@ impl Hud {
             self.flag_hover = None;
             self.card_rect = None;
         }
+        self.draw_labels(p, v);
         self.draw_toasts(p, v);
         self.draw_help(p, v);
         self.draw_notice(p, v);
@@ -303,19 +326,38 @@ impl Hud {
             Some(FlagHover::Country(c)) => Some(c),
             _ => None,
         };
-        if self.labels == Labels::Off && country.is_none() {
+        let gpu = v.world.snapshot.gpu.as_ref().filter(|_| v.world.jelly_hover);
+        let filtered = country.is_some() || gpu.is_some();
+        if self.labels == Labels::Off && !filtered {
             return;
         }
-        let connected = |f: &Fish| country.map(|c| f.info.countries.iter().any(|x| x.0 == c)).unwrap_or(false);
-        let mut list: Vec<&Fish> = v.world.fish.iter().filter(|f| f.state != State::Leaving && if country.is_some() { connected(f) } else { !f.school }).collect();
+        let connected = |f: &Fish| country.is_some_and(|c| f.info.countries.iter().any(|x| x.0 == c)) || gpu.is_some_and(|g| g.active(&f.info.key));
+        let mut list: Vec<&Fish> = v.world.fish.iter().filter(|f| f.state != State::Leaving && if filtered { connected(f) } else { !f.school }).collect();
         list.sort_by(|a, b| b.len.total_cmp(&a.len));
-        let n = if self.labels == Labels::Big && country.is_none() { 12 } else { list.len() };
+        let n = if self.labels == Labels::Big && !filtered { 12 } else { list.len() };
         let px = 12.5 * v.scale;
         let line = p.line_height(px);
-        let panel_left = v.area[2] - self.panel_width(p, v) - 28.0 * v.scale;
         // Yerleşen etiketlerin kutuları: sonraki (daha küçük balığın) etiketi bunlara binmez.
         // Açık duran bayrak kartı da dolu sayılır; etiketler onun altına yazılmaz.
         let mut placed: Vec<[f32; 4]> = self.card_rect.into_iter().collect();
+        if self.panel {
+            placed.extend(self.panel_rect);
+        }
+        let clear = |x: f32, y: f32, tw: f32, placed: &[[f32; 4]]| placed.iter().all(|r| {
+            x + tw + 6.0 < r[0] || x > r[0] + r[2] + 6.0 || y + line < r[1] || y > r[1] + r[3]
+        });
+        if !filtered {
+            if let Some((pos, r)) = v.world.jelly() {
+                if let Some((sp, _)) = v.cam.project(pos + Vec3::Y * r * 0.95, v.w, v.h) {
+                    let tw = p.measure(px, true, "GPU");
+                    let (x, y) = (sp.x - tw * 0.5, sp.y - line);
+                    if clear(x, y, tw, &placed) {
+                        p.text_shadow(x, y, px, true, rgba(0xFFD4F5, 0.98), "GPU");
+                        placed.push([x, y, tw, line]);
+                    }
+                }
+            }
+        }
         for f in list.iter().take(n) {
             if Some(f.id) == v.world.hovered {
                 continue;
@@ -325,18 +367,13 @@ impl Hud {
                 continue;
             }
             let text = Self::title_of(f);
-            let tw = p.measure(px, false, text);
+            let tw = p.measure(px, filtered, text);
             let x = (sp.x - tw * 0.5).clamp(6.0, (v.w - tw - 6.0).max(6.0));
-            // Sistem panelinin üstüne yazma.
-            if self.panel && x + tw > panel_left && x < v.area[2] && sp.y > v.area[1] - line && sp.y < v.area[1] + 196.0 * v.scale {
-                continue;
-            }
-            let clear = |y: f32, placed: &[[f32; 4]]| placed.iter().all(|r| x + tw + 6.0 < r[0] || x > r[0] + r[2] + 6.0 || y + line < r[1] || y > r[1] + r[3]);
             // Önce balığın hemen altı; doluysa bir satır aşağısı; o da doluysa etiket yazılmaz.
-            let Some(y) = [sp.y, sp.y + line].into_iter().find(|y| clear(*y, &placed)) else { continue };
+            let Some(y) = [sp.y, sp.y + line].into_iter().find(|y| clear(x, *y, tw, &placed)) else { continue };
             placed.push([x, y, tw, line]);
-            let alpha = if country.is_some() { 0.98 } else { (1.2 - depth / 34.0).clamp(0.42, 0.92) * (f.age / 1.5).min(1.0) };
-            p.text_shadow(x, y, px, country.is_some(), rgba(0xEAF6FF, alpha), text);
+            let alpha = if filtered { 0.98 } else { (1.2 - depth / 34.0).clamp(0.42, 0.92) * (f.age / 1.5).min(1.0) };
+            p.text_shadow(x, y, px, filtered, rgba(0xEAF6FF, alpha), text);
         }
     }
 
@@ -512,7 +549,9 @@ impl Hud {
         let small = 12.5 * s;
         let row = p.line_height(small);
         let flag_h = if totals.is_empty() { 0.0 } else { 22.0 * s + 10.0 * s };
-        let ph = pad + row + 9.0 * s + (row + 10.0 * s) * 2.0 + 6.0 * s + row + flag_h + pad - 2.0 * s;
+        let gauges = if snap.gpu.is_some() { 4.0 } else { 2.0 };
+        let net_h = if snap.traffic.is_some() { row + 6.0 * s } else { 0.0 };
+        let ph = pad + row + 9.0 * s + (row + 10.0 * s) * gauges + net_h + 6.0 * s + row + flag_h + pad - 2.0 * s;
         card(p, x, y, pw, ph, s);
 
         let mut cy = y + pad - 2.0 * s;
@@ -534,21 +573,32 @@ impl Hud {
         }
         cy += row + 9.0 * s;
 
-        let cpu = snap.cpu_total / 100.0;
-        let value = self.pct(snap.cpu_total);
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Cpu));
-        let vw = p.measure(small, true, &value);
-        p.text(x + pw - pad - vw, cy, small, true, rgba(WHITE, 0.97), &value);
-        bar(p, x + pad, cy + row + 1.0 * s, inner, 4.0 * s, cpu, load_color(cpu));
-        cy += row + 10.0 * s;
-
+        let mut gauge = |label: &str, value: String, frac: f32| {
+            p.text(x + pad, cy, small, false, rgba(DIM, 0.95), label);
+            let vw = p.measure(small, true, &value);
+            p.text(x + pw - pad - vw, cy, small, true, rgba(WHITE, 0.97), &value);
+            bar(p, x + pad, cy + row + s, inner, 4.0 * s, frac, load_color(frac));
+            cy += row + 10.0 * s;
+        };
+        gauge(self.t(Msg::Cpu), self.pct(snap.cpu_total), snap.cpu_total / 100.0);
         let ram = if snap.mem_total_gb > 0.0 { snap.mem_used_gb / snap.mem_total_gb } else { 0.0 };
         let value = format!("{} / {} {}", self.num(snap.mem_used_gb, 1), self.num(snap.mem_total_gb, 1), self.t(Msg::UnitGb));
-        p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Memory));
-        let vw = p.measure(small, true, &value);
-        p.text(x + pw - pad - vw, cy, small, true, rgba(WHITE, 0.97), &value);
-        bar(p, x + pad, cy + row + 1.0 * s, inner, 4.0 * s, ram, load_color(ram));
-        cy += row + 10.0 * s + 6.0 * s;
+        gauge(self.t(Msg::Memory), value, ram);
+        if let Some(gpu) = &snap.gpu {
+            gauge("GPU", gpu.load.map(|v| self.pct(v)).unwrap_or_else(|| "—".into()), gpu.load.unwrap_or_default() / 100.0);
+            gauge(self.gpu_memory_label(gpu), self.gpu_memory(gpu), gpu.fill().unwrap_or_default());
+        }
+        if let Some(net) = snap.traffic {
+            p.text(x + pad, cy, small, false, rgba(DIM, 0.95), self.t(Msg::Network));
+            let up = format!("↑ {}", self.rate(net.up));
+            let down = format!("↓ {}", self.rate(net.down));
+            let ux = x + pw - pad - p.measure(small, true, &up);
+            let dx = ux - 12.0 * s - p.measure(small, true, &down);
+            p.text(dx, cy, small, true, rgba(ACCENT, 1.0), &down);
+            p.text(ux, cy, small, true, rgba(GREEN, 1.0), &up);
+            cy += net_h;
+        }
+        cy += 6.0 * s;
 
         let stats = self.stats_line(v);
         p.text(x + pad, cy, 11.5 * s, false, rgba(DIM, 0.95), &stats);
@@ -580,7 +630,47 @@ impl Hud {
         };
     }
 
+    fn draw_gpu(&self, p: &mut Painter, v: &View, gpu: &crate::sys::GpuStats) {
+        let Some((mx, my)) = v.cursor else { return };
+        let s = v.scale;
+        let (small, big, pad) = (12.5 * s, 15.0 * s, 14.0 * s);
+        let hint = self.t(Msg::GpuHint);
+        let load = gpu.load.map(|v| self.pct(v)).unwrap_or_else(|| "—".into());
+        let summary = format!("GPU  {}    ·    {}  {}", load, self.gpu_memory_label(gpu), self.gpu_memory(gpu));
+        let text_width = p.measure(small, false, hint).max(p.measure(small, true, &summary));
+        let width = (274.0 * s).max(text_width + pad * 2.0).min(v.w - 16.0);
+        let inner = width - 2.0 * pad;
+        let row = p.line_height(small) + 4.0 * s;
+        let count = gpu.programs.len().min(5);
+        let height = 2.0 * pad + p.line_height(big) + row * (count + 2) as f32 + 12.0 * s;
+        let beside = v.world.jelly().and_then(|(pos, r)| v.cam.project(pos + v.cam.right() * r * 1.15, v.w, v.h));
+        let right = beside.map_or(mx, |(sp, _)| sp.x.max(mx)) + 12.0 * s;
+        let x = if right + width + 8.0 < v.w { right } else { (mx - width - 20.0 * s).max(8.0) };
+        let y = (my + 20.0 * s).min(v.h - height - 8.0).max(8.0);
+        card(p, x, y, width, height, s);
+        let name = if v.demo { self.t(Msg::Jelly) } else { &gpu.name };
+        let title = Self::fit(p, big, name, inner * 0.92);
+        let mut cy = y + pad - 3.0 * s;
+        p.text(x + pad, cy, big, true, rgba(WHITE, 1.0), &title);
+        cy += p.line_height(big) + 4.0 * s;
+        p.text(x + pad, cy, small, true, rgba(ACCENT, 1.0), &summary);
+        cy += row + 8.0 * s;
+        p.rect(x + pad, cy - 6.0 * s, inner, 1.0, 0.0, rgba(WHITE, 0.16));
+        for app in gpu.programs.iter().take(count) {
+            let value = self.pct(app.load);
+            let vw = p.measure(small, true, &value);
+            let title = Self::fit(p, small, &app.title, inner - vw - 12.0 * s);
+            p.text(x + pad, cy, small, false, rgba(WHITE, 0.98), &title);
+            p.text(x + pad + inner - vw, cy, small, true, rgba(WHITE, 0.98), &value);
+            cy += row;
+        }
+        p.text(x + pad, cy + 5.0 * s, small, false, rgba(DIM, 0.95), hint);
+    }
+
     fn draw_tooltip(&self, p: &mut Painter, flags: &mut FlagAtlas, v: &View) {
+        if let Some(gpu) = v.world.snapshot.gpu.as_ref().filter(|_| v.world.jelly_hover) {
+            return self.draw_gpu(p, v, gpu);
+        }
         let Some(id) = v.world.hovered else { return };
         let Some(f) = v.world.fish_by_id(id) else { return };
         let s = v.scale;
@@ -588,6 +678,9 @@ impl Hud {
 
         let title = Self::title_of(f).to_string();
         let mut sub = e.name.clone();
+        if let Some(app) = v.world.snapshot.gpu.as_ref().and_then(|gpu| gpu.programs.iter().find(|app| app.key == e.key)) {
+            sub.push_str(&format!("  ·  GPU {}", self.pct(app.load)));
+        }
         if e.category == Category::SystemHost {
             sub.push_str(&format!("  ·  PID {}", e.pid));
         } else if e.procs > 1 {
@@ -771,7 +864,18 @@ mod tests {
             mem_total_gb: 16.0,
             proc_count: 7,
             conn_count: 38,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn network_rates_use_localized_units() {
+        let mut hud = Hud::new();
+        hud.lang = Lang::Ru;
+        assert_eq!(hud.rate(0.0), "0 Б/с");
+        assert_eq!(hud.rate(1536.0), "1,5 КБ/с");
+        hud.lang = Lang::En;
+        assert_eq!(hud.rate(1048576.0), "1.0 MB/s");
     }
 
     #[test]

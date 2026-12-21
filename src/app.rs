@@ -64,10 +64,65 @@ const SHADER_TIME_WRAP: f64 = 32768.0;
 /// Elle seçilebilen gün saatleri: (saat, adı).
 const TIMES: [(f32, Msg); 4] = [(7.1, Msg::TimeMorning), (13.0, Msg::TimeNoon), (18.9, Msg::TimeSunset), (23.5, Msg::TimeNight)];
 
-/// Çözünürlüğe göre başlangıç çizim ölçeği: çok büyük ekranlarda sahne biraz küçük çizilir.
-pub fn default_scale(w: u32, h: u32) -> f32 {
+/// Çıktı boyutuna göre üst sınır. --scale verilirse ölçek sabit kalır.
+fn scene_scale(w: u32, h: u32, requested: Option<f32>) -> f32 {
+    if let Some(scale) = requested {
+        return scale;
+    }
     let pixels = (w as f32 * h as f32).max(1.0);
     (2_800_000.0 / pixels).sqrt().clamp(0.5, 1.0)
+}
+
+struct SceneScale {
+    requested: Option<f32>,
+    ceiling: f32,
+    level: i32,
+    slow: u8,
+    fast: u8,
+    wait: u8,
+    probing: bool,
+}
+
+impl SceneScale {
+    const RECOVERY: u8 = 10;
+
+    fn new(w: u32, h: u32, requested: Option<f32>) -> Self {
+        Self { requested, ceiling: scene_scale(w, h, requested), level: 0, slow: 0, fast: 0, wait: Self::RECOVERY, probing: false }
+    }
+
+    fn value(&self) -> f32 {
+        self.requested.unwrap_or_else(|| (self.ceiling * 0.82_f32.powi(self.level)).max(0.5))
+    }
+
+    // Saniyede bir, gerçekleşen hızın hedefe oranı. Kapalı masaüstü ölçüme katılmaz.
+    fn update(&mut self, ratio: Option<f32>) -> Option<f32> {
+        if self.requested.is_some() {
+            return None;
+        }
+        self.slow = if ratio.is_some_and(|r| r < 0.78) { self.slow.saturating_add(1) } else { 0 };
+        self.fast = if ratio.is_some_and(|r| r >= 0.95) { self.fast.saturating_add(1) } else { 0 };
+        if self.slow >= 3 && self.value() > 0.5 {
+            self.slow = 0;
+            self.level += 1;
+            if self.probing {
+                self.wait = (self.wait * 2).min(120);
+                self.probing = false;
+            }
+            return Some(self.value());
+        }
+        // Başarılı denemeden sonra kısa beklemeye dön. Başarısızsa 20, 40, 80, 120 sn bekle.
+        if self.fast >= Self::RECOVERY && self.probing {
+            self.probing = false;
+            self.wait = Self::RECOVERY;
+        }
+        if self.level > 0 && self.fast >= self.wait {
+            self.fast = 0;
+            self.level -= 1;
+            self.probing = true;
+            return Some(self.value());
+        }
+        None
+    }
 }
 
 pub struct Core {
@@ -95,7 +150,7 @@ pub struct Core {
     pub hud_area: Option<(i32, i32, i32, i32)>,
     /// Dondurulmuşken zaman ilerlemez (duvar kâğıdı öz sınaması için).
     pub frozen: bool,
-    pub render_scale: f32,
+    scale: SceneScale,
     lists: Vec<Vec<FishInstance>>,
     bubbles: Vec<BubbleInstance>,
     known: HashMap<String, String>,
@@ -118,8 +173,8 @@ impl Core {
         drop(assets);
         drop(scenery);
         sys::memory_mark("üretim verisi bırakıldı", "generation data released");
-        let render_scale = opts.scale.unwrap_or_else(|| default_scale(w, h));
-        renderer.resize(&gpu, w, h, render_scale);
+        let scale = SceneScale::new(w, h, opts.scale);
+        renderer.resize(&gpu, w, h, scale.value());
         let world = World::new(opts.seed, w.max(1) as f32 / h.max(1) as f32, obstacles, anemone);
         let mut hud = Hud::new();
         hud.labels = opts.labels;
@@ -149,7 +204,7 @@ impl Core {
             wallpaper_keys: false,
             hud_area: None,
             frozen: false,
-            render_scale,
+            scale,
             lists: Vec::new(),
             bubbles: Vec::new(),
             known: HashMap::new(),
@@ -235,14 +290,23 @@ impl Core {
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
-        self.renderer.resize(&self.gpu, w, h, self.render_scale);
+        self.scale = SceneScale::new(w, h, self.scale.requested);
+        self.renderer.resize(&self.gpu, w, h, self.scale.value());
         self.world.set_aspect(w.max(1) as f32 / h.max(1) as f32);
     }
 
-    pub fn set_render_scale(&mut self, k: f32) {
-        self.render_scale = k.clamp(0.3, 1.0);
-        let (w, h) = self.out_size();
-        self.renderer.resize(&self.gpu, w, h, self.render_scale);
+    pub fn adapt_scale(&mut self, sample: Option<(f32, f32)>) {
+        let previous = self.scale.value();
+        let ratio = sample.map(|(fps, target)| fps / target);
+        if let (Some(scale), Some((fps, _))) = (self.scale.update(ratio), sample) {
+            if scale < previous {
+                note!("kare hızı düşük ({:.0}/sn): çizim ölçeği {:.2} -> {:.2}", "low frame rate ({:.0}/s): render scale {:.2} -> {:.2}", fps, previous, scale);
+            } else {
+                note!("kare hızı düzeldi ({:.0}/sn): çizim ölçeği {:.2} -> {:.2}", "frame rate recovered ({:.0}/s): render scale {:.2} -> {:.2}", fps, previous, scale);
+            }
+            let (w, h) = self.out_size();
+            self.renderer.resize(&self.gpu, w, h, scale);
+        }
     }
 
     fn camera(&self) -> Camera {
@@ -254,6 +318,9 @@ impl Core {
     pub fn screen_pos_of(&self, key: &str) -> Option<(f32, f32)> {
         let (w, h) = self.out_size();
         let cam = self.camera();
+        if key == "gpu" {
+            return cam.project(self.world.jelly()?.0, w as f32, h as f32).map(|p| (p.0.x, p.0.y));
+        }
         let f = self.world.fish.iter().find(|f| f.info.key.eq_ignore_ascii_case(key))?;
         cam.project(f.pos, w as f32, h as f32).map(|p| (p.0.x, p.0.y))
     }
@@ -339,7 +406,8 @@ impl Core {
         // Panelin üstündeyken arkasındaki balık seçilmez; imleç bir bayrağın üstündeyse o
         // ülkeye bağlı balıklar vurgulanır.
         let over_panel = self.hud.over_panel(self.cursor);
-        self.world.hovered = if over_panel { None } else { self.cursor.and_then(|c| self.world.pick(&cam, c.0, c.1, w as f32, h as f32)) };
+        self.world.jelly_hover = !over_panel && self.cursor.is_some_and(|c| self.world.over_jelly(&cam, c.0, c.1, w as f32, h as f32));
+        self.world.hovered = if over_panel || self.world.jelly_hover { None } else { self.cursor.and_then(|c| self.world.pick(&cam, c.0, c.1, w as f32, h as f32)) };
         self.world.highlight = match self.hud.flag_hover {
             Some(hud::FlagHover::Country(code)) if over_panel => Some(code),
             _ => None,
@@ -440,5 +508,71 @@ impl Core {
         let mut p = hit(-1.5);
         p.y = p.y.min(SURFACE_Y - 0.4).max(floor_height(p.x, p.z) + 0.6);
         self.world.feed(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{scene_scale, SceneScale};
+
+    fn run(scale: &mut SceneScale, seconds: usize, ratio: Option<f32>) {
+        for _ in 0..seconds {
+            scale.update(ratio);
+        }
+    }
+
+    #[test]
+    fn temporary_slowdown_recovers_all_steps_including_the_clamped_floor() {
+        for (w, h) in [(1280, 720), (3840, 2160)] {
+            let mut scale = SceneScale::new(w, h, None);
+            let initial = scale.value();
+            run(&mut scale, 2, Some(0.4));
+            assert_eq!(scale.value(), initial);
+            run(&mut scale, 30, Some(0.4));
+            assert_eq!(scale.value(), 0.5);
+            run(&mut scale, 60, Some(0.98));
+            assert_eq!(scale.value(), initial);
+        }
+    }
+
+    #[test]
+    fn failed_recovery_waits_longer_and_pauses_interrupt_streaks() {
+        let mut scale = SceneScale::new(1280, 720, None);
+        run(&mut scale, 2, Some(0.5));
+        scale.update(None);
+        run(&mut scale, 2, Some(0.5));
+        assert_eq!(scale.value(), 1.0);
+        assert_eq!(scale.update(Some(0.5)), Some(0.82));
+        for wait in [10, 20, 40, 80, 120, 120] {
+            run(&mut scale, wait - 1, Some(1.0));
+            assert_eq!(scale.value(), 0.82);
+            assert_eq!(scale.update(Some(1.0)), Some(1.0));
+            run(&mut scale, 3, Some(0.6));
+        }
+        run(&mut scale, 130, Some(1.0));
+        run(&mut scale, 3, Some(0.5));
+        run(&mut scale, 10, Some(1.0));
+        assert_eq!(scale.value(), 1.0);
+    }
+
+    #[test]
+    fn fixed_scale_never_adapts() {
+        for fixed in [0.3, 0.75, 1.0] {
+            let mut scale = SceneScale::new(3840, 2160, Some(fixed));
+            run(&mut scale, 60, Some(0.2));
+            assert_eq!(scale.value(), fixed);
+            run(&mut scale, 60, Some(1.0));
+            assert_eq!(scale.value(), fixed);
+        }
+    }
+
+    #[test]
+    fn scene_scale_follows_output_size_or_explicit_override() {
+        assert_eq!(scene_scale(1280, 720, None), 1.0);
+        assert_eq!(scene_scale(1920, 1080, None), 1.0);
+        let large = scene_scale(3840, 2160, None);
+        assert!((large * large * 3840.0 * 2160.0 - 2_800_000.0).abs() < 1.0);
+        assert_eq!(scene_scale(3840, 2160, Some(1.0)), 1.0);
+        assert_eq!(scene_scale(1280, 720, Some(0.75)), 0.75);
     }
 }

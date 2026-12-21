@@ -256,7 +256,24 @@ impl Demo {
             });
         }
         self.seq += 1;
-        Snapshot { entries, cpu_total: cpu_total.min(100.0), mem_used_gb: mem_total / 1024.0, mem_total_gb: 48.0, proc_count: procs, conn_count: conns_total }
+        let wave = (self.time * 0.21).sin();
+        let mut programs = Vec::new();
+        for (key, load) in [("blender", 33.0 + 29.0 * wave), ("obs64", 12.0), ("chrome", 5.2), ("pc-aquarium", 2.8)] {
+            if let Some(e) = entries.iter().find(|e| e.key == key) {
+                programs.push(super::GpuProgram { key: key.into(), title: e.title().into(), load });
+            }
+        }
+        programs.sort_by(|a, b| b.load.total_cmp(&a.load));
+        let gpu = super::GpuStats {
+            name: "GPU".into(),
+            shared: false,
+            load: Some(programs.iter().map(|p| p.load).sum()),
+            used_mb: Some(8192.0 + 4200.0 * (self.time * 0.12).sin()),
+            total_mb: 16384.0,
+            programs,
+        };
+        let traffic = super::Traffic { down: 3.2e6 + 2.9e6 * wave, up: 240000.0 + 200000.0 * (self.time * 0.4).cos() };
+        Snapshot { entries, cpu_total: cpu_total.min(100.0), mem_used_gb: mem_total / 1024.0, mem_total_gb: 48.0, proc_count: procs, conn_count: conns_total, gpu: Some(gpu), traffic: Some(traffic) }
     }
 }
 

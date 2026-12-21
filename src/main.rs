@@ -86,8 +86,9 @@ Kullanım: pc-aquarium [seçenekler]
   --labels KİP       Balık adları: big (büyükler), all (hepsi), off (kapalı)
   --no-panel         Sistem özeti panelini gizle
   --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
-  --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
-  --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
+  --fps SAYI         Kare sınırı (varsayılan: 60, duvar kâğıdında 30)
+  --eco              Pencere ve tam ekranda 3 sn işlem yapılmazsa 30 kare/sn (--fps önceliklidir)
+  --scale ORAN       Sahne çizim ölçeğini sabitle (0.3-1.0); varsayılan otomatik
   --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse Windows'unki)
   --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
   /s                 Ekran koruyucu olarak çalış (dosyayı .scr diye kopyalayınca)
@@ -109,8 +110,9 @@ Usage: pc-aquarium [options]
   --labels MODE      Fish names: big (largest only), all, off
   --no-panel         Hide the system summary panel
   --hour HOUR        Fix the time of day (0-24); the system clock by default
-  --fps N            Limit frames per second (30 by default as wallpaper)
-  --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
+  --fps N            Frame cap (default: 60, or 30 for wallpaper)
+  --eco              Cap windowed and fullscreen modes at 30 FPS after 3s idle (--fps overrides)
+  --scale RATIO      Fix the scene render scale (0.3-1.0); automatic by default
   --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (Windows' own by default)
   --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
   /s                 Run as a screensaver (when the file is copied as .scr)
@@ -132,8 +134,9 @@ Kullanım: pc-aquarium [seçenekler]
   --labels KİP       Balık adları: big (büyükler), all (hepsi), off (kapalı)
   --no-panel         Sistem özeti panelini gizle
   --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
-  --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
-  --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
+  --fps SAYI         Kare sınırı (varsayılan: 60, duvar kâğıdında 30)
+  --eco              Pencere ve tam ekranda 3 sn işlem yapılmazsa 30 kare/sn (--fps önceliklidir)
+  --scale ORAN       Sahne çizim ölçeğini sabitle (0.3-1.0); varsayılan otomatik
   --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse macOS'unki)
   --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
   /s                 Ekran koruyucu kipinde aç
@@ -155,8 +158,9 @@ Usage: pc-aquarium [options]
   --labels MODE      Fish names: big (largest only), all, off
   --no-panel         Hide the system summary panel
   --hour HOUR        Fix the time of day (0-24); the system clock by default
-  --fps N            Limit frames per second (30 by default as wallpaper)
-  --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
+  --fps N            Frame cap (default: 60, or 30 for wallpaper)
+  --eco              Cap windowed and fullscreen modes at 30 FPS after 3s idle (--fps overrides)
+  --scale RATIO      Fix the scene render scale (0.3-1.0); automatic by default
   --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (macOS' own by default)
   --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
   /s                 Run in screensaver mode
@@ -178,8 +182,9 @@ Kullanım: pc-aquarium [seçenekler]
   --labels KİP       Balık adları: big (büyükler), all (hepsi), off (kapalı)
   --no-panel         Sistem özeti panelini gizle
   --hour SAAT        Günün saatini sabitle (0-24); verilmezse bilgisayarın saati
-  --fps SAYI         Saniyedeki kare sayısını sınırla (duvar kâğıdında varsayılan 30)
-  --scale ORAN       Sahne çizim ölçeği (0.3-1.0); yavaş ekran kartlarında düşür
+  --fps SAYI         Kare sınırı (varsayılan: 60, duvar kâğıdında 30)
+  --eco              Pencere ve tam ekranda 3 sn işlem yapılmazsa 30 kare/sn (--fps önceliklidir)
+  --scale ORAN       Sahne çizim ölçeğini sabitle (0.3-1.0); varsayılan otomatik
   --lang KOD         Arayüz dili: en, tr, de, fr, es, it, pt, ru (verilmezse sistemin dili)
   --shot DOSYA.png   Pencere açmadan tek kare çizip kaydet (--size GxY, --warm SANİYE)
   /s                 Ekran koruyucu kipinde aç
@@ -201,8 +206,9 @@ Usage: pc-aquarium [options]
   --labels MODE      Fish names: big (largest only), all, off
   --no-panel         Hide the system summary panel
   --hour HOUR        Fix the time of day (0-24); the system clock by default
-  --fps N            Limit frames per second (30 by default as wallpaper)
-  --scale RATIO      Scene render scale (0.3-1.0); lower it on slow graphics cards
+  --fps N            Frame cap (default: 60, or 30 for wallpaper)
+  --eco              Cap windowed and fullscreen modes at 30 FPS after 3s idle (--fps overrides)
+  --scale RATIO      Fix the scene render scale (0.3-1.0); automatic by default
   --lang CODE        Interface language: en, tr, de, fr, es, it, pt, ru (the system's by default)
   --shot FILE.png    Render one frame without opening a window (--size WxH, --warm SECONDS)
   /s                 Run in screensaver mode
@@ -225,6 +231,11 @@ enum Mode {
     Saver,
 }
 
+fn frame_limit(mode: Mode, requested: Option<u32>, eco: bool, idle: Duration) -> u32 {
+    let saving = eco && matches!(mode, Mode::Window | Mode::Fullscreen) && idle >= Duration::from_secs(3);
+    requested.unwrap_or(if mode == Mode::Wallpaper || saving { 30 } else { 60 })
+}
+
 struct Cli {
     mode: Mode,
     opts: Options,
@@ -236,6 +247,7 @@ struct Cli {
     window_size: Option<(u32, u32)>,
     warm: f32,
     fps: Option<u32>,
+    eco: bool,
     exit_after: Option<f32>,
     strategy: Option<Strategy>,
     selftest: bool,
@@ -294,6 +306,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
         window_size: None,
         warm: 24.0,
         fps: None,
+        eco: false,
         exit_after: None,
         strategy: None,
         selftest: false,
@@ -356,6 +369,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
             "--ui-scale" => cli.opts.ui_scale = Some(number(value("--ui-scale")?, "--ui-scale")?.clamp(0.5, 4.0)),
             "--seed" => cli.opts.seed = number(value("--seed")?, "--seed")? as u64,
             "--fps" => cli.fps = Some((number(value("--fps")?, "--fps")? as u32).clamp(1, 240)),
+            "--eco" => cli.eco = true,
             "--shot" => cli.shot = Some(value("--shot")?),
             "--gallery" => cli.gallery = Some(value("--gallery")?),
             "--focus" => cli.focus = Some(number(value("--focus")?, "--focus")? as usize),
@@ -772,8 +786,12 @@ fn run_shot(cli: &Cli, out: &str) -> Result<(), String> {
             note!("uyarı: '{}' adlı balık bulunamadı", "warning: no fish named '{}'", key);
         }
         // Öndeki başka bir balık imlecin altına girmiş olabilir: kartı kimin aldığı yazılır.
-        let under = core.world.hovered.and_then(|id| core.world.fish.iter().find(|f| f.id == id)).map(|f| f.info.key.clone()).unwrap_or_default();
-        note!("imlecin altındaki balık: {}", "fish under the cursor: {}", under);
+        if core.world.jelly_hover {
+            note!("imlecin altında: GPU denizanası", "under the cursor: GPU jellyfish");
+        } else {
+            let under = core.world.hovered.and_then(|id| core.world.fish.iter().find(|f| f.id == id)).map(|f| f.info.key.clone()).unwrap_or_default();
+            note!("imlecin altındaki balık: {}", "fish under the cursor: {}", under);
+        }
     }
     if cli.toggle_lang {
         // Çalışırken dil değiştirme: metinler hemen, program adları ilk veriyle yenilenmeli.
@@ -1129,13 +1147,14 @@ struct App {
     tray: Option<Tray>,
     tray_flags: Arc<AtomicU32>,
     started: Instant,
+    last_input: Instant,
+    frame_cap: u32,
     last: Instant,
     next: Instant,
     frames: u64,
     fps_t: Instant,
     fps_n: u32,
     fps: f32,
-    slow: u32,
     hidden: bool,
     left_tap: Tap,
     middle_tap: Tap,
@@ -1227,6 +1246,7 @@ impl App {
         let now = Instant::now();
         App {
             mode: cli.mode,
+            frame_cap: frame_limit(cli.mode, cli.fps, cli.eco, Duration::ZERO),
             screen: cli.screen.unwrap_or(cli.saved_screen),
             cli,
             proxy,
@@ -1237,13 +1257,13 @@ impl App {
             tray: None,
             tray_flags: Arc::new(AtomicU32::new(0)),
             started: now,
+            last_input: now,
             last: now,
             next: now,
             frames: 0,
             fps_t: now,
             fps_n: 0,
             fps: 0.0,
-            slow: 0,
             hidden: false,
             left_tap: Tap::default(),
             middle_tap: Tap::default(),
@@ -1467,9 +1487,6 @@ impl App {
                 None
             };
         }
-        if self.cli.opts.scale.is_none() {
-            core.render_scale = app::default_scale(canvas_w, canvas_h);
-        }
         core.resize(canvas_w, canvas_h);
         core.ui_scale = ui_scale;
         core.wallpaper = mode == Mode::Wallpaper;
@@ -1480,6 +1497,7 @@ impl App {
         }
         self.win = Some(Win { window, surface, config, view_format, handle, rect, parts });
         self.mode = mode;
+        self.last_input = Instant::now();
         self.hidden = false;
         self.saver_origin = None;
         self.check_t = Instant::now();
@@ -1665,6 +1683,7 @@ impl App {
             let monitor = if cfg!(target_os = "macos") { self.monitor_for(el) } else { None };
             win.window.set_fullscreen(if mode == Mode::Window { None } else { Some(Fullscreen::Borderless(monitor)) });
             self.mode = mode;
+            self.last_input = Instant::now();
             return;
         }
         let before = self.mode;
@@ -1774,28 +1793,32 @@ impl App {
         core.hud.say(text);
     }
 
-    /// İki kare arasındaki hedef süre; sıfır ise ekranın tazeleme hızına bırakılır.
-    fn interval(&self) -> Duration {
+    /// İki kare arasındaki hedef süre.
+    fn interval(&mut self, now: Instant) -> Duration {
         if self.hidden {
             return Duration::from_millis(200);
         }
-        if self.mode == Mode::Wallpaper {
-            if self.covered && !self.cli.no_throttle {
-                return Duration::from_millis(500);
+        if self.mode == Mode::Wallpaper && self.covered && !self.cli.no_throttle {
+            return Duration::from_millis(500);
+        }
+        let cap = frame_limit(self.mode, self.cli.fps, self.cli.eco, now.duration_since(self.last_input));
+        if cap != self.frame_cap {
+            // İki farklı hedefle çizilen kareleri aynı hız ölçümüne katma.
+            self.frame_cap = cap;
+            self.fps_t = now;
+            self.fps_n = 0;
+            if let Some(core) = &mut self.core {
+                core.adapt_scale(None);
             }
-            return Duration::from_secs_f64(1.0 / self.cli.fps.unwrap_or(30) as f64);
         }
-        match self.cli.fps {
-            Some(f) => Duration::from_secs_f64(1.0 / f as f64),
-            None => Duration::ZERO,
-        }
+        Duration::from_secs_f64(1.0 / cap as f64)
     }
 
     /// Kare sınırı ekran yenilemesine kilitlenebiliyorsa kaç yenilemede bir kare çizileceği ve bir
-    /// karenin süresi (sn). Sınır yoksa (ekranın kendi hızı), pencere gizliyse, masaüstü kaplıyken
+    /// karenin süresi (sn). Pencere gizliyse, masaüstü kaplıyken
     /// ya da sayaç yanıt vermiyorsa `None`: kareleri zamanlayıcı başlatır.
     fn refresh_step(&mut self, interval: Duration, now: Instant) -> Option<(u32, f32)> {
-        let wanted = !(interval.is_zero() || self.hidden || self.cli.timer_pacing || interval > Duration::from_millis(120) || self.win.is_none());
+        let wanted = !(self.hidden || self.cli.timer_pacing || interval > Duration::from_millis(120) || self.win.is_none());
         if wanted && self.ticker.is_none() && !self.ticker_tried {
             self.ticker_tried = true;
             let proxy = self.proxy.clone();
@@ -1929,6 +1952,9 @@ impl App {
         core.tick(dt);
         marks[2] = Instant::now();
         if self.hidden || win.config.width < 2 || win.config.height < 2 {
+            self.fps_t = now;
+            self.fps_n = 0;
+            core.adapt_scale(None);
             return;
         }
         let present_single = |core: &mut Core, marks: &mut [Instant; 6], failed: &mut Option<String>| -> bool {
@@ -2038,31 +2064,22 @@ impl App {
             }
         }
 
-        // Saniyede bir: kare hızını ölç; ekran kartı yetişemiyorsa sahneyi küçült.
+        // Yenilemeye kilitliyken gerçek hedefi kullan (ör. 144 Hz / 5 = 28,8).
         let span = now.duration_since(self.fps_t).as_secs_f32();
         if span >= 1.0 {
             self.fps = self.fps_n as f32 / span;
             self.fps_n = 0;
             self.fps_t = now;
-            let target = match (self.mode, self.cli.fps) {
-                (Mode::Wallpaper, f) => f.unwrap_or(30) as f32,
-                (_, Some(f)) => f as f32,
-                _ => win.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map(|r| r as f32 / 1000.0).unwrap_or(60.0).min(60.0),
-            };
-            // Yenilemeye kilitliyken gerçek hız sınırın biraz altında olabilir (144 Hz ekranda 28,8).
-            let target = self.locked.map(|s| 1.0 / s).unwrap_or(target);
-            let settled = now.duration_since(self.started).as_secs_f32() > 4.0;
-            if settled && !self.covered && self.fps < target * 0.78 {
-                self.slow += 1;
-            } else {
-                self.slow = 0;
-            }
-            if self.slow >= 3 && self.cli.opts.scale.is_none() && core.render_scale > 0.55 && !core.frozen {
-                let k = (core.render_scale * 0.82).max(0.5);
-                note!("kare hızı düşük ({:.0}/sn): çizim ölçeği {:.2} -> {:.2}", "low frame rate ({:.0}/s): render scale {:.2} -> {:.2}", self.fps, core.render_scale, k);
-                core.set_render_scale(k);
-                self.slow = 0;
-            }
+            let active = !self.covered && !core.frozen && now.duration_since(self.started) >= Duration::from_secs(4);
+            let sample = active.then(|| {
+                let target = self.locked.map(|step| 1.0 / step).unwrap_or_else(|| {
+                    let cap = self.frame_cap as f32;
+                    win.window.current_monitor().and_then(|m| m.refresh_rate_millihertz())
+                        .map_or(cap, |hz| cap.min(hz as f32 / 1000.0))
+                });
+                (self.fps, target)
+            });
+            core.adapt_scale(sample);
         }
     }
 
@@ -2238,7 +2255,7 @@ impl App {
                 oh,
                 iw,
                 ih,
-                core.render_scale,
+                iw as f32 / ow as f32,
                 core.world.fish.len(),
                 core.world.bubbles.len(),
                 core.world.snapshot.proc_count,
@@ -2312,6 +2329,13 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         let saver = self.mode == Mode::Saver;
+        if self.cli.eco && matches!(&event,
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } |
+            WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_) |
+            WindowEvent::KeyboardInput { is_synthetic: false, .. }
+        ) {
+            self.last_input = Instant::now();
+        }
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => {
@@ -2326,9 +2350,6 @@ impl ApplicationHandler<UserEvent> for App {
                         #[cfg(not(target_os = "macos"))]
                         let spanning = false;
                         if !spanning {
-                            if self.cli.opts.scale.is_none() {
-                                core.render_scale = app::default_scale(size.width, size.height);
-                            }
                             core.resize(size.width, size.height);
                         }
                     }
@@ -2490,7 +2511,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         let now = Instant::now();
-        let interval = self.interval();
+        let interval = self.interval(now);
         // Kare sınırı ekranın yenileme hızına uyuyorsa (60 Hz ekranda 30 kare gibi) kareleri
         // zamanlayıcı değil yenileme sayacı başlatır: her kare ekranda tam olarak aynı sayıda
         // yenileme boyunca kalır. Zamanlayıcı yenileme anlarına göre kaydığı için bazı kareler
@@ -2526,9 +2547,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.locked = None;
         self.tick_due = false;
         if now >= self.next {
-            if !interval.is_zero() {
-                self.paced.1 += 1;
-            }
+            self.paced.1 += 1;
             self.frame(el);
             // Geç kalındıysa arayı kapatmak için art arda kare çizilmez: ritim yeniden kurulur.
             self.next += interval;
@@ -2536,7 +2555,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.next = now + interval;
             }
         }
-        el.set_control_flow(if interval.is_zero() { ControlFlow::Poll } else { ControlFlow::WaitUntil(self.next) });
+        el.set_control_flow(ControlFlow::WaitUntil(self.next));
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
@@ -2657,6 +2676,29 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_limit_depends_on_mode_and_respects_overrides() {
+        let idle = Duration::from_secs(60);
+        for eco in [false, true] {
+            assert_eq!(frame_limit(Mode::Wallpaper, None, eco, idle), 30);
+            assert_eq!(frame_limit(Mode::Saver, None, eco, idle), 60);
+            for mode in [Mode::Window, Mode::Fullscreen, Mode::Saver, Mode::Wallpaper] {
+                assert_eq!(frame_limit(mode, Some(24), eco, Duration::ZERO), 24);
+                assert_eq!(frame_limit(mode, Some(90), eco, idle), 90);
+            }
+        }
+    }
+
+    #[test]
+    fn only_eco_lowers_the_cap_after_three_seconds_without_input() {
+        for mode in [Mode::Window, Mode::Fullscreen] {
+            assert_eq!(frame_limit(mode, None, false, Duration::from_secs(60)), 60);
+            assert_eq!(frame_limit(mode, None, true, Duration::from_millis(2999)), 60);
+            assert_eq!(frame_limit(mode, None, true, Duration::from_secs(3)), 30);
+            assert_eq!(frame_limit(mode, None, true, Duration::ZERO), 60);
+        }
+    }
 
     /// Yardım metninin iki dili aynı seçenekleri, aynı sırayla anlatmalı.
     #[test]

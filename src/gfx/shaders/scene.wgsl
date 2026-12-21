@@ -34,14 +34,15 @@ fn sun_shadow(wp: vec3<f32>) -> f32 {
     let lp = G.light_vp * vec4<f32>(wp, 1.0);
     let uv = lp.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
     let d = lp.z - 0.0018;
-    let texel = 1.9 / 2048.0;
+    // Doğrusal karşılaştırma süzgeci her okumada dört komşuyu birleştirir.
+    let texel = 1.25 / f32(textureDimensions(shadow_tex).x);
     var s = 0.0;
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
+    for (var y = -1; y <= 1; y += 2) {
+        for (var x = -1; x <= 1; x += 2) {
             s = s + textureSampleCompareLevel(shadow_tex, samp_shadow, uv + vec2<f32>(f32(x), f32(y)) * texel, d);
         }
     }
-    s = s / 9.0;
+    s = s * 0.25;
     let inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     // Su ışığı saçtığı için gölgeler hiçbir zaman tam karanlık olmaz.
     return mix(1.0, mix(0.32, 1.0, s), inside);

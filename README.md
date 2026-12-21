@@ -140,7 +140,16 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 
 - **CPU load is the current.** The harder your processor works, the stronger the water moves.
 - **Memory pressure clouds the water.** As RAM fills up, the tank gets murkier.
-- **A system panel** shows CPU, memory, process and connection counts, and the busiest countries.
+- **The system panel** shows CPU, memory, network speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
+  Windows and Linux count physical adapters to avoid counting the same traffic twice.
+  On macOS, the panel counts numbered `en` interfaces such as `en0` for Wi-Fi and Ethernet.
+- **One jellyfish represents the GPU** on Windows when performance counters are available.
+  Its bell pulses faster under load and fills with pink light as GPU memory fills up.
+  Integrated GPUs include dedicated and shared memory. Discrete GPUs show dedicated VRAM.
+  Hover it to see the five most active programs and highlight their fish. Each program and the
+  whole card report their busiest engine, so the percentages need not add up. With multiple GPUs,
+  the aquarium follows the hardware adapter with the most dedicated memory. Try it anywhere with
+  `--demo`.
 - **Little notices** tell you which program just joined the tank and which one swam away.
 
 ### Lives on your desktop
@@ -188,8 +197,10 @@ Numbers, country names and the names of system programs follow the language too.
   on this page was made that way.
 - Press <kbd>S</kbd> to save a clean screenshot to `Pictures\PC Aquarium`.
 - Your choices are remembered between runs.
-- If the graphics card cannot keep up it lowers its own render resolution, and it restarts
-  itself after a driver reset.
+- If the GPU struggles for several seconds, the aquarium lowers the scene resolution in steps.
+  After 10 seconds near the target frame rate, it tries one step up. If the frame rate drops
+  again, it doubles the wait between attempts, up to two minutes. The interface stays sharp.
+- The aquarium restarts itself after a driver reset.
 
 ## Download
 
@@ -268,8 +279,9 @@ data, screenshot, language, autostart at login, quit.
 | `--demo` | Use sample data instead of your real programs |
 | `--labels big\|all\|off`, `--no-panel` | Labels and panel |
 | `--hour 0-24` | Fix the time of day |
-| `--fps N` | Frame cap (30 by default as wallpaper), snapped to a divisor of the refresh rate |
-| `--scale 0.3-1` | Scene render scale; lower it on slow graphics cards |
+| `--fps N` | Override the frame cap. Windowed, fullscreen and screensaver modes default to 60 FPS, wallpaper to 30 FPS. The cap follows the display refresh rate where possible. |
+| `--eco` | In windowed and fullscreen modes, lower the cap from 60 to 30 FPS after 3 seconds without input. Mouse, keyboard or touch input restores the 60 FPS cap. An explicit `--fps N` takes precedence. |
+| `--scale 0.3-1` | Set a fixed scene scale and disable automatic adjustments. By default the scale starts from the output size and adapts to the frame rate. Use `--scale 1` for full resolution. |
 | `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your system's display language by default |
 | `--shot file.png` | Render one frame without opening a window (`--size 1920x1080`, `--warm seconds`) |
 | `/s` | Run as a screensaver |

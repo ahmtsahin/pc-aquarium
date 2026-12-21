@@ -64,6 +64,17 @@ Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi g�
 | `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 
+Panelde ↓ indirme, ↑ yükleme hızıdır. Aynı trafiği iki kez saymamak için Windows ve Linux'ta
+yalnızca fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi
+numaralı `en` arayüzleri sayılır.
+
+Windows'ta performans sayaçları varsa ekran kartını bir **denizanası** temsil eder. Yük arttıkça
+daha sık kasılır, ekran kartı belleği doldukça pembe ışık yükselir. Tümleşik kartlarda ayrılmış
+ve paylaşılan bellek birlikte, harici kartlarda yalnızca ayrılmış video belleği gösterilir.
+Üstüne gelince en etkin beş program listelenir ve balıkları vurgulanır. Kart ve her
+program için en yoğun motor gösterildiğinden yüzdeler toplanmaz. Birden çok kart varsa ayrılmış
+belleği en büyük olan izlenir. Örnek veride (`--demo`) her platformda görülebilir.
+
 Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
 (sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
 akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
@@ -144,8 +155,9 @@ gündüzden geceye döner.
 | `--demo` | Örnek veriyle çalışır |
 | `--labels big\|all\|off`, `--no-panel` | Etiketler ve panel |
 | `--hour 0-24` | Günün saatini sabitler |
-| `--fps N` | Kare sınırı (duvar kâğıdında varsayılan 30); ekranın yenileme hızının tam bölenine oturtulur |
-| `--scale 0.3-1` | Sahne çizim ölçeği; yavaş ekran kartlarında düşür (yetişemezse kendisi de düşürür) |
+| `--fps N` | Kare sınırını değiştirir. Pencere, tam ekran ve ekran koruyucuda varsayılan 60 kare/sn, duvar kâğıdında 30 kare/sn. Mümkünse ekranın yenileme hızına kilitlenir. |
+| `--eco` | Pencere ve tam ekranda 3 saniye boyunca giriş olmazsa kare sınırını 60'tan 30'a indirir. Fare, klavye veya dokunmatik ekran kullanıldığında sınır yeniden 60 olur. `--fps N` verilirse o değer geçerlidir. |
+| `--scale 0.3-1` | Sahnenin çizim ölçeğini sabitler ve otomatik ayarlamayı kapatır. Tam çözünürlük için `--scale 1` kullanılır. |
 | `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse sistemin görüntüleme dili |
 | `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
 | `/s` | Ekran koruyucu: dosyayı `pc-aquarium.scr` adıyla kopyalayıp sağ tık → Yükle |
@@ -228,6 +240,11 @@ cargo run --release --bin geoprep -- dbip-country-lite-YYYY-AA.csv assets/ipcoun
 ```
 
 ## Ölçümler ve sınırlar
+
+Varsayılan ölçek çıktı boyutuna bağlıdır. Ekran kartı birkaç saniye boyunca hedef hıza
+yetişemezse sahnenin çözünürlüğü adım adım düşer. Hedef hıza yakın 10 saniye geçince bir
+üst basamak denenir. Hız yeniden düşerse bekleme süresi her denemede iki katına çıkar ve
+iki dakikayı geçmez. Arayüz hep tam çözünürlükte çizilir.
 
 AMD Radeon 780M (tümleşik ekran kartı), 1920×1080: pencere ve tam ekranda saniyede 60 kare, duvar
 kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin yaklaşık %6'sı ve yaklaşık 440 MB bellek, çoğu
