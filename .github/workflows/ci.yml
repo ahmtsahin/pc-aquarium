@@ -13,7 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # The Mac is an Intel one: jobs that ask for an Apple silicon machine (macos-latest, macos-26)
+        # kept being cancelled after 15 minutes in GitHub's queue. The package job still asks for one.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
