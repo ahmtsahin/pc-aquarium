@@ -195,7 +195,9 @@ Numbers, country names and the names of system programs follow the language too.
 - Name labels for the big fish, for every fish, or for none.
 - **Demo mode** swaps your real program list for sample data, handy for screenshots. Every image
   on this page was made that way.
-- Press <kbd>S</kbd> to save a clean screenshot to `Pictures\PC Aquarium`.
+- Press <kbd>S</kbd> to save a clean screenshot to `Pictures\PC Aquarium`: the tank and its name
+  labels, without the panel, cards and notices. Switch the labels off with <kbd>L</kbd> if you do
+  not want them in the picture.
 - Your choices are remembered between runs.
 - If the GPU struggles for several seconds, the aquarium lowers the scene resolution in steps.
   After 10 seconds near the target frame rate, it tries one step up. If the frame rate drops
@@ -255,7 +257,7 @@ are expected to behave; reports from real desktops are welcome.
 | <kbd>M</kbd> | Screen: main / second / … / all screens |
 | <kbd>T</kbd> | Time of day: your clock / morning / noon / sunset / night |
 | <kbd>D</kbd> | Demo data |
-| <kbd>S</kbd> or <kbd>F12</kbd> | Save a screenshot |
+| <kbd>S</kbd> or <kbd>F12</kbd> | Save a screenshot, without the panel and notices |
 | <kbd>G</kbd> | Next language |
 | <kbd>Esc</kbd> | Quit |
 

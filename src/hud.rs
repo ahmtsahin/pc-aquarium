@@ -284,11 +284,27 @@ impl Hud {
             self.flag_hover = None;
             self.card_rect = None;
         }
-        self.draw_labels(p, v);
+        // İmleç paneldeki bir bayrağın üstündeyken yalnızca o ülkeye bağlı balıklar etiketlenir
+        // (sürü üyeleri de, etiketler kapalı olsa da): "kim bağlı?" sorusunun yanıtı sahnede görünür.
+        let country = match self.flag_hover {
+            Some(FlagHover::Country(c)) => Some(c),
+            _ => None,
+        };
+        // Panelin ve açık duran bayrak kartının altına etiket yazılmaz.
+        let taken = self.card_rect.into_iter().chain(self.panel_rect).collect();
+        self.draw_labels(p, v, country, taken);
         self.draw_toasts(p, v);
         self.draw_help(p, v);
         self.draw_notice(p, v);
         self.draw_tooltip(p, flags, v);
+    }
+
+    /// Kaydedilen görüntünün yazıları: yalnızca ad etiketleri (kapalıysalar onlar da yok). Panel, bilgi
+    /// kartı, bildirimler ve yardım satırı çizilmez.
+    pub fn draw_clean(&self, p: &mut Painter, v: &View) {
+        if p.has_font() {
+            self.draw_labels(p, v, None, Vec::new());
+        }
     }
 
     fn title_of(f: &Fish) -> &str {
@@ -319,13 +335,9 @@ impl Hud {
         "…".to_string()
     }
 
-    fn draw_labels(&self, p: &mut Painter, v: &View) {
-        // İmleç paneldeki bir bayrağın üstündeyken yalnızca o ülkeye bağlı balıklar etiketlenir
-        // (sürü üyeleri de, etiketler kapalı olsa da): "kim bağlı?" sorusunun yanıtı sahnede görünür.
-        let country = match self.flag_hover {
-            Some(FlagHover::Country(c)) => Some(c),
-            _ => None,
-        };
+    /// Balıkların ad etiketleri. `country` verilirse yalnızca o ülkeye bağlı balıklar etiketlenir;
+    /// `placed` etiket yazılmayacak yerlerdir.
+    fn draw_labels(&self, p: &mut Painter, v: &View, country: Option<u16>, mut placed: Vec<[f32; 4]>) {
         let gpu = v.world.snapshot.gpu.as_ref().filter(|_| v.world.jelly_hover);
         let filtered = country.is_some() || gpu.is_some();
         if self.labels == Labels::Off && !filtered {
@@ -337,12 +349,7 @@ impl Hud {
         let n = if self.labels == Labels::Big && !filtered { 12 } else { list.len() };
         let px = 12.5 * v.scale;
         let line = p.line_height(px);
-        // Yerleşen etiketlerin kutuları: sonraki (daha küçük balığın) etiketi bunlara binmez.
-        // Açık duran bayrak kartı da dolu sayılır; etiketler onun altına yazılmaz.
-        let mut placed: Vec<[f32; 4]> = self.card_rect.into_iter().collect();
-        if self.panel {
-            placed.extend(self.panel_rect);
-        }
+        // Yerleşen etiketlerin kutuları da eklenir: sonraki (daha küçük balığın) etiketi bunlara binmez.
         let clear = |x: f32, y: f32, tw: f32, placed: &[[f32; 4]]| placed.iter().all(|r| {
             x + tw + 6.0 < r[0] || x > r[0] + r[2] + 6.0 || y + line < r[1] || y > r[1] + r[3]
         });
@@ -896,6 +903,49 @@ mod tests {
         // Her ülkenin listesindeki toplam, paneldeki sayıyla aynı olmalı.
         for (code, total) in country_totals(&snap) {
             assert_eq!(programs_for(&snap, code).iter().map(|p| p.1).sum::<u32>(), total);
+        }
+    }
+
+    /// Kaydedilen görüntüde panel, bildirim, yardım satırı ve bilgi kartı yoktur; etiketler ise
+    /// bunların hiçbiri açık değilken çizilenlerin aynısıdır.
+    #[test]
+    fn a_saved_picture_carries_only_the_labels() {
+        let mut p = Painter::new();
+        if !p.has_font() {
+            return;
+        }
+        let mut world = World::new(1, 16.0 / 9.0, Vec::new(), Vec3::ZERO);
+        world.apply_snapshot(crate::sys::demo::Demo::new(1).step(1.0));
+        for _ in 0..600 {
+            world.update(1.0 / 30.0, &mut |_| 0);
+        }
+        let cam = Camera::new(16.0 / 9.0, 3.0);
+        let mut flags = FlagAtlas::new();
+        fn view<'a>(world: &'a World, cam: &'a Camera) -> View<'a> {
+            View { world, cam, w: 1280.0, h: 720.0, area: [0.0, 0.0, 1280.0, 720.0], scale: 1.0, cursor: Some((640.0, 360.0)), hour: 13.0, tod: "", demo: true, wallpaper: false, keys: false }
+        }
+        let bytes = |p: &Painter| bytemuck::cast_slice::<_, u8>(&p.verts).to_vec();
+        for labels in [Labels::Big, Labels::All, Labels::Off] {
+            // Örnek alınacak görüntü: etiketlerden başka her şey kapalı.
+            let mut bare = Hud { labels, panel: false, help: 0.0, ..Hud::new() };
+            p.begin();
+            bare.draw(&mut p, &mut flags, &view(&world, &cam));
+            let expected = bytes(&p);
+            assert_eq!(expected.is_empty(), labels == Labels::Off);
+            // Her şeyin açık olduğu an: panel, bildirimler, yardım satırı.
+            let mut busy = Hud { labels, ..Hud::new() };
+            busy.say("Bildirim".to_string());
+            busy.toast("Program".to_string(), ToastKind::Joined);
+            p.begin();
+            busy.draw(&mut p, &mut flags, &view(&world, &cam));
+            assert!(bytes(&p).len() > expected.len());
+            let panel = busy.panel_rect;
+            assert!(panel.is_some());
+            p.begin();
+            busy.draw_clean(&mut p, &view(&world, &cam));
+            assert!(bytes(&p) == expected, "{labels:?}: kaydedilen görüntüde fazladan ya da eksik yazı var");
+            // Görüntü almak ekrandaki paneli etkilemez.
+            assert_eq!(busy.panel_rect, panel);
         }
     }
 

@@ -440,7 +440,8 @@ impl Core {
         }
     }
 
-    fn build(&mut self) -> Globals {
+    /// Karenin çizim verisini hazırlar. `clean`: panel, kartlar ve bildirimler olmadan.
+    fn build(&mut self, clean: bool) -> Globals {
         let (ow, oh) = self.out_size();
         let (iw, ih) = self.renderer.size();
         let cam = self.camera();
@@ -466,7 +467,11 @@ impl Core {
             wallpaper: self.wallpaper,
             keys: self.wallpaper_keys,
         };
-        self.hud.draw(&mut self.painter, &mut self.flags, &view);
+        if clean {
+            self.hud.draw_clean(&mut self.painter, &view);
+        } else {
+            self.hud.draw(&mut self.painter, &mut self.flags, &view);
+        }
         for (cell, px) in self.flags.pending.drain(..) {
             self.renderer.write_flag_cell(&self.gpu, cell, &px);
         }
@@ -474,14 +479,25 @@ impl Core {
     }
 
     pub fn render(&mut self, view: &wgpu::TextureView) {
-        let globals = self.build();
+        let globals = self.build(false);
         let frame = Frame { globals, fish: &self.lists, bubbles: &self.bubbles };
         self.renderer.render(&self.gpu, &frame, Some(&mut self.painter), view);
     }
 
-    /// Geçerli kareyi ekran dışında çizip RGBA piksel olarak verir.
+    /// Geçerli kareyi, ekranda göründüğü gibi, ekran dışında çizip RGBA piksel olarak verir.
     pub fn shot(&mut self) -> (u32, u32, Vec<u8>) {
-        let globals = self.build();
+        self.capture(false)
+    }
+
+    /// Kaydedilecek görüntü: panel, bilgi kartı, bildirimler, yardım satırı ve imlecin altındaki
+    /// balığın vurgusu olmadan. Ad etiketleri kullanıcının seçtiği gibi kalır.
+    pub fn clean_shot(&mut self) -> (u32, u32, Vec<u8>) {
+        self.world.clear_hover();
+        self.capture(true)
+    }
+
+    fn capture(&mut self, clean: bool) -> (u32, u32, Vec<u8>) {
+        let globals = self.build(clean);
         let frame = Frame { globals, fish: &self.lists, bubbles: &self.bubbles };
         let img = self.renderer.render_to_image(&self.gpu, &frame, Some(&mut self.painter));
         let (w, h) = self.renderer.out_size();

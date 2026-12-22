@@ -60,7 +60,7 @@ Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi g�
 | `M` | Ekran: ana ekran / 2. ekran / … / bütün ekranlar (birden çok ekran varsa) |
 | `T` | Günün saati: bilgisayarın saati / sabah / öğle / gün batımı / gece |
 | `D` | Demo verisi (kendi program listeni göstermeden ekran görüntüsü almak için) |
-| `S` / `F12` | Görüntüyü `Resimler\PC Aquarium` klasörüne kaydeder |
+| `S` / `F12` | Görüntüyü `Resimler\PC Aquarium` klasörüne kaydeder: panel, bilgi kartı ve bildirimler görüntüye girmez, ad etiketleri `L` ile seçildiği gibi kalır |
 | `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 

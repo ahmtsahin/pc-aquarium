@@ -1884,8 +1884,8 @@ impl App {
     fn screenshot(&mut self) {
         let Some(core) = &mut self.core else { return };
         let path = pictures_path();
-        // Bildirimler ve imleç kartı görüntüye girmesin diye kare yeniden çizilir.
-        let (w, h, img) = core.shot();
+        // Panel, bildirimler ve imleç kartı görüntüye girmesin diye kare yeniden çizilir.
+        let (w, h, img) = core.clean_shot();
         let text = match gfx::renderer::save_png(&path, w, h, &img) {
             Ok(()) => lang::fill(core.hud.t(Msg::Saved), &[&path.display().to_string()]),
             Err(e) => lang::fill(core.hud.t(Msg::NotSaved), &[&e.to_string()]),

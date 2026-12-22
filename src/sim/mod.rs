@@ -906,6 +906,19 @@ impl World {
         smoothstep(0.72, 0.97, self.mem_smooth)
     }
 
+    /// İmlecin balıklara ve denizanasına verdiği vurguyu siler. İmleç hâlâ bir şeyin üstündeyse
+    /// sıradaki adımda yeniden vurgulanır.
+    pub fn clear_hover(&mut self) {
+        self.hovered = None;
+        self.highlight = None;
+        self.jelly_hover = false;
+        self.jelly_highlight = 0.0;
+        // Tür değiştiren balığın parıltısı imleçten gelmez; o kalır.
+        for f in self.fish.iter_mut().filter(|f| f.glow <= 0.0) {
+            f.hover = 0.0;
+        }
+    }
+
     pub fn fish_instances(&self) -> Vec<Vec<FishInstance>> {
         let mut lists: Vec<Vec<FishInstance>> = vec![Vec::new(); ALL_SPECIES.len()];
         for f in &self.fish {
@@ -1022,6 +1035,22 @@ mod tests {
         world.update(1.0 / 30.0, &mut |_| 0);
         assert_eq!(world.jelly_load, load);
         assert!(world.jelly_highlight > 0.0 && world.jelly_highlight < 0.15);
+    }
+
+    #[test]
+    fn a_saved_picture_loses_the_cursors_highlight_but_keeps_the_fishs_own_glow() {
+        let mut world = World::new(1, 16.0 / 9.0, Vec::new(), Vec3::ZERO);
+        world.apply_snapshot(Demo::new(1).step(1.0));
+        world.hovered = Some(world.fish[0].id);
+        world.fish[1].glow = 3.5;
+        world.jelly_hover = true;
+        run(&mut world, 1.0);
+        assert!(world.fish[0].hover > 0.9 && world.fish[1].hover > 0.9 && world.jelly_highlight > 0.9);
+        world.clear_hover();
+        assert_eq!(world.fish[0].hover, 0.0);
+        assert!(world.fish[1].hover > 0.9);
+        assert_eq!(world.jelly_highlight, 0.0);
+        assert!(world.hovered.is_none() && !world.jelly_hover);
     }
 
     #[test]
