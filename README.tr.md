@@ -155,8 +155,8 @@ gündüzden geceye döner.
 | `--demo` | Örnek veriyle çalışır |
 | `--labels big\|all\|off`, `--no-panel` | Etiketler ve panel |
 | `--hour 0-24` | Günün saatini sabitler |
-| `--fps N` | Kare sınırını değiştirir. Pencere, tam ekran ve ekran koruyucuda varsayılan 60 kare/sn, duvar kâğıdında 30 kare/sn. Mümkünse ekranın yenileme hızına kilitlenir. |
-| `--eco` | Pencere ve tam ekranda 3 saniye boyunca giriş olmazsa kare sınırını 60'tan 30'a indirir. Fare, klavye veya dokunmatik ekran kullanıldığında sınır yeniden 60 olur. `--fps N` verilirse o değer geçerlidir. |
+| `--fps N` | Kare hızını en çok N ile sınırlar. Verilmezse duvar kâğıdı en çok 30 kare/sn çizer. Pencere, tam ekran ve ekran koruyucu ekranın yenilemesine uyarak yaklaşık 60 kare/sn çizer: 60, 120 ve 240 Hz'de 60, 144 Hz'de 72, 75 Hz'de 75. |
+| `--eco` | Pencere ve tam ekranda 3 saniye boyunca giriş olmazsa kare hızını 30'a indirir. Fare, klavye veya dokunmatik ekran kullanıldığında kare hızı eski değerine döner. `--fps N` verilirse o değer geçerlidir. |
 | `--scale 0.3-1` | Sahnenin çizim ölçeğini sabitler ve otomatik ayarlamayı kapatır. Tam çözünürlük için `--scale 1` kullanılır. |
 | `--lang kod` | Arayüz dili: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt`, `ru`; verilmezse sistemin görüntüleme dili |
 | `--shot dosya.png` | Pencere açmadan tek kare kaydeder (`--size 1920x1080`, `--warm saniye`) |
@@ -261,7 +261,8 @@ Apple M2 (Metal, 1920×1080) üzerinde duvar kâğıdı görünürken (`CVDispla
 - Kare sınırı ekranın yenilemesine kilitlenir: 60 Hz ekranda 30 kare, her kare tam iki yenileme
   boyunca gösterilir (yalnızca zamanlayıcıyla sınırlansaydı bazı kareler bir, bazıları üç yenileme
   görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
-  sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare).
+  sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare). Pencere, tam ekran ve ekran
+  koruyucuda 60 bir sınır değil hedeftir: 144 Hz ekranda 48 değil 72 kare çizilir.
 - Linux'ta yalnızca ekransız sınama oturumlarında çalıştırıldı (bkz. [Linux](#linux)). Ekran kartıyla
   yalnızca WSL'de, Radeon 780M üzerinde Mesa'nın Direct3D 12 sürücüsüyle ölçüldü (1920×1080): duvar
   kâğıdında saniyede 30 kare, yüz balıklı pencerede yaklaşık 70 kare. Bir Linux masaüstünden ölçüm

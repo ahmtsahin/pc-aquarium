@@ -231,9 +231,64 @@ enum Mode {
     Saver,
 }
 
-fn frame_limit(mode: Mode, requested: Option<u32>, eco: bool, idle: Duration) -> u32 {
+/// Kare hızı hedefi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rate {
+    /// Kare hızı bunu aşmaz: `--fps`, duvar kâğıdı ve `--eco` ile boşta geçen süre.
+    AtMost(u32),
+    /// Kare hızı, ekran yettikçe bunun altına inmez: pencere, tam ekran ve ekran koruyucu.
+    AtLeast(u32),
+}
+
+impl Rate {
+    fn fps(self) -> u32 {
+        match self {
+            Rate::AtMost(fps) | Rate::AtLeast(fps) => fps,
+        }
+    }
+
+    /// Bu yenileme hızında kaç yenilemede bir kare çizilsin? Hedef ekrana hiç uymuyorsa `None`.
+    fn divisor(self, hz: f32) -> Option<u32> {
+        match self {
+            Rate::AtMost(fps) => sys::vsync::divisor(hz, fps as f32),
+            Rate::AtLeast(fps) => sys::vsync::divisor_at_least(hz, fps as f32),
+        }
+    }
+
+    /// Yenileme sayacının hızı, pencerenin durduğu ekranınki mi? Yenileme hızları farklı iki ekranda
+    /// sayaç ötekini sayıyor olabilir. Windows ekranın hızını tam sayıya keserek bildirir (59,94 Hz
+    /// ekran için 59); ekranın hızı bilinmiyorsa sayaca güvenilir.
+    fn follows(self, ticker_hz: f32, display_hz: Option<f32>) -> bool {
+        matches!(self, Rate::AtMost(_)) || !display_hz.is_some_and(|hz| (ticker_hz - hz).abs() >= 1.5)
+    }
+
+    /// Kareleri yenileme sayacı değil zamanlayıcı başlatırken iki kare arasındaki süre (sn).
+    fn timer_interval(self, display_hz: Option<f32>) -> f64 {
+        let step = match self {
+            Rate::AtMost(_) => None,
+            Rate::AtLeast(_) => display_hz.and_then(|hz| self.divisor(hz).map(|k| (k, hz as f64))),
+        };
+        match step {
+            // Her yenilemede bir kare: süre biraz kısa tutulur, sıradaki yenilemeyi beklemek ekrana kalır.
+            Some((1, hz)) => 0.9 / hz,
+            Some((k, hz)) => k as f64 / hz,
+            None => 1.0 / self.fps() as f64,
+        }
+    }
+}
+
+fn frame_rate(mode: Mode, requested: Option<u32>, eco: bool, idle: Duration) -> Rate {
     let saving = eco && matches!(mode, Mode::Window | Mode::Fullscreen) && idle >= Duration::from_secs(3);
-    requested.unwrap_or(if mode == Mode::Wallpaper || saving { 30 } else { 60 })
+    match requested {
+        Some(fps) => Rate::AtMost(fps),
+        None if mode == Mode::Wallpaper || saving => Rate::AtMost(30),
+        None => Rate::AtLeast(60),
+    }
+}
+
+/// Pencerenin bulunduğu ekranın yenileme hızı (Hz); bilinmiyorsa `None`.
+fn display_rate(window: &Window) -> Option<f32> {
+    window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map(|r| r as f32 / 1000.0).filter(|hz| *hz >= 20.0)
 }
 
 struct Cli {
@@ -1148,7 +1203,9 @@ struct App {
     tray_flags: Arc<AtomicU32>,
     started: Instant,
     last_input: Instant,
-    frame_cap: u32,
+    rate: Rate,
+    /// Pencerenin bulunduğu ekranın yenileme hızı (saniyede bir bakılır).
+    display_hz: Option<f32>,
     last: Instant,
     next: Instant,
     frames: u64,
@@ -1246,7 +1303,8 @@ impl App {
         let now = Instant::now();
         App {
             mode: cli.mode,
-            frame_cap: frame_limit(cli.mode, cli.fps, cli.eco, Duration::ZERO),
+            rate: frame_rate(cli.mode, cli.fps, cli.eco, Duration::ZERO),
+            display_hz: None,
             screen: cli.screen.unwrap_or(cli.saved_screen),
             cli,
             proxy,
@@ -1495,6 +1553,7 @@ impl App {
         if mode == Mode::Wallpaper {
             core.hud.help = core.hud.help.max(if self.cli.opts.help { 12.0 } else { 0.0 });
         }
+        self.display_hz = display_rate(&window);
         self.win = Some(Win { window, surface, config, view_format, handle, rect, parts });
         self.mode = mode;
         self.last_input = Instant::now();
@@ -1801,22 +1860,22 @@ impl App {
         if self.mode == Mode::Wallpaper && self.covered && !self.cli.no_throttle {
             return Duration::from_millis(500);
         }
-        let cap = frame_limit(self.mode, self.cli.fps, self.cli.eco, now.duration_since(self.last_input));
-        if cap != self.frame_cap {
+        let rate = frame_rate(self.mode, self.cli.fps, self.cli.eco, now.duration_since(self.last_input));
+        if rate != self.rate {
             // İki farklı hedefle çizilen kareleri aynı hız ölçümüne katma.
-            self.frame_cap = cap;
+            self.rate = rate;
             self.fps_t = now;
             self.fps_n = 0;
             if let Some(core) = &mut self.core {
                 core.adapt_scale(None);
             }
         }
-        Duration::from_secs_f64(1.0 / cap as f64)
+        Duration::from_secs_f64(rate.timer_interval(self.display_hz))
     }
 
-    /// Kare sınırı ekran yenilemesine kilitlenebiliyorsa kaç yenilemede bir kare çizileceği ve bir
-    /// karenin süresi (sn). Pencere gizliyse, masaüstü kaplıyken
-    /// ya da sayaç yanıt vermiyorsa `None`: kareleri zamanlayıcı başlatır.
+    /// Kare hızı ekran yenilemesine kilitlenebiliyorsa kaç yenilemede bir kare çizileceği ve bir
+    /// karenin süresi (sn). Pencere gizliyse, masaüstü kaplıyken, sayaç başka bir ekranı sayıyorsa
+    /// ya da yanıt vermiyorsa `None`: kareleri zamanlayıcı başlatır.
     fn refresh_step(&mut self, interval: Duration, now: Instant) -> Option<(u32, f32)> {
         let wanted = !(self.hidden || self.cli.timer_pacing || interval > Duration::from_millis(120) || self.win.is_none());
         if wanted && self.ticker.is_none() && !self.ticker_tried {
@@ -1827,7 +1886,8 @@ impl App {
             });
         }
         let ticker = self.ticker.as_ref()?;
-        let step = if wanted { ticker.hz().and_then(|hz| sys::vsync::divisor(hz, 1.0 / interval.as_secs_f32()).map(|k| (k, k as f32 / hz))) } else { None };
+        let hz = ticker.hz().filter(|hz| wanted && self.rate.follows(*hz, self.display_hz));
+        let step = hz.and_then(|hz| self.rate.divisor(hz).map(|k| (k, k as f32 / hz)));
         // Sayaç yanıt vermezken de çalışır bırakılır: düzeldiğini ancak böyle anlar.
         ticker.set_step(step.map(|s| s.0).unwrap_or(0));
         if !ticker.healthy() || now < self.vsync_hold {
@@ -2064,20 +2124,19 @@ impl App {
             }
         }
 
-        // Yenilemeye kilitliyken gerçek hedefi kullan (ör. 144 Hz / 5 = 28,8).
         let span = now.duration_since(self.fps_t).as_secs_f32();
         if span >= 1.0 {
             self.fps = self.fps_n as f32 / span;
             self.fps_n = 0;
             self.fps_t = now;
+            self.display_hz = display_rate(&win.window);
             let active = !self.covered && !core.frozen && now.duration_since(self.started) >= Duration::from_secs(4);
             let sample = active.then(|| {
-                let target = self.locked.map(|step| 1.0 / step).unwrap_or_else(|| {
-                    let cap = self.frame_cap as f32;
-                    win.window.current_monitor().and_then(|m| m.refresh_rate_millihertz())
-                        .map_or(cap, |hz| cap.min(hz as f32 / 1000.0))
-                });
-                (self.fps, target)
+                // Hedefe ekran yetmiyor (50 Hz) ya da kilitli hız hedefin altında kalıyor (144 Hz / 5 =
+                // 28,8) olabilir. Üstünde kalıyorsa (100 Hz) hedef değişmez: çözünürlük, 60'ın
+                // üstündeki kareler için düşürülmez.
+                let drawn = self.locked.map(|step| 1.0 / step).or(self.display_hz).unwrap_or(f32::MAX);
+                (self.fps, drawn.min(self.rate.fps() as f32))
             });
             core.adapt_scale(sample);
         }
@@ -2517,10 +2576,13 @@ impl ApplicationHandler<UserEvent> for App {
         // yenileme boyunca kalır. Zamanlayıcı yenileme anlarına göre kaydığı için bazı kareler
         // bir, bazıları üç yenileme görünür ve yavaş süzülen büyük balıklar takılıyormuş gibi olur.
         if let Some((_, seconds)) = self.refresh_step(interval, now) {
+            // Sayaçtan haber beklenen en uzun süre. Hızlı ekranlarda üç kare kısa kalır: 100 Hz'de
+            // sayacın iş parçacığı ilk haberi o sürede yetiştiremez.
+            let patience = (interval * 3).max(Duration::from_millis(50));
             if !self.ticking {
                 // Sayaca yeni geçildi: ilk haber gelene kadar süre tanınır.
                 self.ticking = true;
-                self.next = now + interval * 3;
+                self.next = now + patience;
             }
             // Haber gelmezse (bileştirici durduysa) süre dolunca yine çizilir ve bir süre
             // zamanlayıcıyla devam edilir.
@@ -2535,7 +2597,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.tick_due = false;
                 self.frame(el);
-                self.next = now + interval * 3;
+                self.next = now + patience;
             }
             el.set_control_flow(ControlFlow::WaitUntil(self.next));
             return;
@@ -2678,26 +2740,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_limit_depends_on_mode_and_respects_overrides() {
+    fn frame_rate_depends_on_mode_and_respects_overrides() {
         let idle = Duration::from_secs(60);
         for eco in [false, true] {
-            assert_eq!(frame_limit(Mode::Wallpaper, None, eco, idle), 30);
-            assert_eq!(frame_limit(Mode::Saver, None, eco, idle), 60);
+            assert_eq!(frame_rate(Mode::Wallpaper, None, eco, idle), Rate::AtMost(30));
+            assert_eq!(frame_rate(Mode::Saver, None, eco, idle), Rate::AtLeast(60));
             for mode in [Mode::Window, Mode::Fullscreen, Mode::Saver, Mode::Wallpaper] {
-                assert_eq!(frame_limit(mode, Some(24), eco, Duration::ZERO), 24);
-                assert_eq!(frame_limit(mode, Some(90), eco, idle), 90);
+                assert_eq!(frame_rate(mode, Some(24), eco, Duration::ZERO), Rate::AtMost(24));
+                assert_eq!(frame_rate(mode, Some(90), eco, idle), Rate::AtMost(90));
             }
         }
     }
 
     #[test]
-    fn only_eco_lowers_the_cap_after_three_seconds_without_input() {
+    fn only_eco_lowers_the_rate_after_three_seconds_without_input() {
         for mode in [Mode::Window, Mode::Fullscreen] {
-            assert_eq!(frame_limit(mode, None, false, Duration::from_secs(60)), 60);
-            assert_eq!(frame_limit(mode, None, true, Duration::from_millis(2999)), 60);
-            assert_eq!(frame_limit(mode, None, true, Duration::from_secs(3)), 30);
-            assert_eq!(frame_limit(mode, None, true, Duration::ZERO), 60);
+            assert_eq!(frame_rate(mode, None, false, Duration::from_secs(60)), Rate::AtLeast(60));
+            assert_eq!(frame_rate(mode, None, true, Duration::from_millis(2999)), Rate::AtLeast(60));
+            assert_eq!(frame_rate(mode, None, true, Duration::from_secs(3)), Rate::AtMost(30));
+            assert_eq!(frame_rate(mode, None, true, Duration::ZERO), Rate::AtLeast(60));
         }
+    }
+
+    /// `--fps 60` ekranın yenilemesine bölünmüyorsa altında kalır; varsayılan hız kalmaz.
+    #[test]
+    fn a_requested_cap_stays_below_and_the_default_rate_stays_above() {
+        for (hz, capped, default) in [(60.0, 60.0, 60.0), (100.0, 50.0, 100.0), (144.0, 48.0, 72.0), (165.0, 55.0, 82.5), (240.0, 60.0, 60.0)] {
+            assert_eq!(hz / Rate::AtMost(60).divisor(hz).unwrap() as f32, capped, "{hz} Hz");
+            assert_eq!(hz / Rate::AtLeast(60).divisor(hz).unwrap() as f32, default, "{hz} Hz");
+        }
+    }
+
+    #[test]
+    fn the_timer_also_follows_the_display() {
+        let fps = |rate: Rate, hz: Option<f32>| (1.0 / rate.timer_interval(hz)).round() as u32;
+        assert_eq!(fps(Rate::AtLeast(60), Some(144.0)), 72);
+        assert_eq!(fps(Rate::AtLeast(60), Some(240.0)), 60);
+        assert_eq!(fps(Rate::AtLeast(60), None), 60);
+        assert_eq!(fps(Rate::AtMost(30), Some(144.0)), 30);
+        // Her yenilemede bir kare: zamanlayıcı ekrandan biraz hızlıdır ki yenileme kaçırılmasın.
+        for hz in [50.0f32, 60.0, 75.0, 100.0] {
+            let interval = Rate::AtLeast(60).timer_interval(Some(hz));
+            assert!(interval < 0.95 / hz as f64 && interval > 0.8 / hz as f64, "{hz} Hz: {interval} sn");
+        }
+    }
+
+    /// 144 Hz ana ekranın yanındaki 60 Hz ekranda (ya da tersi) kareleri ana ekranın sayacı başlatmaz.
+    #[test]
+    fn the_refresh_counter_is_only_used_for_its_own_display() {
+        let window = Rate::AtLeast(60);
+        assert!(window.follows(144.0, Some(144.0)));
+        assert!(window.follows(59.94, Some(59.0)));
+        assert!(window.follows(143.98, Some(143.0)));
+        assert!(window.follows(144.0, None));
+        assert!(!window.follows(144.0, Some(60.0)));
+        assert!(!window.follows(60.0, Some(144.0)));
+        assert!(Rate::AtMost(30).follows(60.0, Some(144.0)));
     }
 
     /// Yardım metninin iki dili aynı seçenekleri, aynı sırayla anlatmalı.

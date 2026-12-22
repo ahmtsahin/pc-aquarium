@@ -279,8 +279,8 @@ data, screenshot, language, autostart at login, quit.
 | `--demo` | Use sample data instead of your real programs |
 | `--labels big\|all\|off`, `--no-panel` | Labels and panel |
 | `--hour 0-24` | Fix the time of day |
-| `--fps N` | Override the frame cap. Windowed, fullscreen and screensaver modes default to 60 FPS, wallpaper to 30 FPS. The cap follows the display refresh rate where possible. |
-| `--eco` | In windowed and fullscreen modes, lower the cap from 60 to 30 FPS after 3 seconds without input. Mouse, keyboard or touch input restores the 60 FPS cap. An explicit `--fps N` takes precedence. |
+| `--fps N` | Cap the frame rate at N. Without it the wallpaper runs at up to 30 FPS. Windowed, fullscreen and screensaver modes run at about 60 FPS, in step with the display: 60 on 60, 120 and 240 Hz, 72 on 144 Hz, 75 on 75 Hz. |
+| `--eco` | In windowed and fullscreen modes, drop to 30 FPS after 3 seconds without input. Mouse, keyboard or touch input brings the full frame rate back. An explicit `--fps N` takes precedence. |
 | `--scale 0.3-1` | Set a fixed scene scale and disable automatic adjustments. By default the scale starts from the output size and adapts to the frame rate. Use `--scale 1` for full resolution. |
 | `--lang code` | Interface language: `en`, `tr`, `de`, `fr`, `es`, `it`, `pt` or `ru`; your system's display language by default |
 | `--shot file.png` | Render one frame without opening a window (`--size 1920x1080`, `--warm seconds`) |

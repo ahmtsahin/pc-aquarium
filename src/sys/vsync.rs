@@ -117,6 +117,19 @@ pub fn divisor(refresh_hz: f32, target_fps: f32) -> Option<u32> {
     }
 }
 
+/// Kare hızı hedefin altına inmesin diye kaç yenilemede bir kare çizileceği (144 Hz ekranda
+/// 60 kare → 2, yani 72 kare).
+///
+/// `divisor` sınırı aşmadığı için aynı hedefi 144 Hz ekranda 48, 100 Hz ekranda 50 kareye indirir.
+/// Ekran hedeften yavaşsa her yenilemede bir kare çizilir.
+pub fn divisor_at_least(refresh_hz: f32, target_fps: f32) -> Option<u32> {
+    if !(refresh_hz >= 20.0 && refresh_hz <= 1000.0) || !(target_fps >= 1.0) {
+        return None;
+    }
+    // Hedefin %5'ten çok altına inmeyen en büyük bölen (119,88 Hz ekran 120 sayılsın diye pay bırakılır).
+    Some((refresh_hz / (target_fps * 0.95)).floor().max(1.0) as u32)
+}
+
 #[cfg(windows)]
 struct Shared {
     /// Kaç yenilemede bir haber verileceği; 0 ise durur.
@@ -196,17 +209,18 @@ fn run(shared: &Shared, wake: impl Fn()) {
     let mut hz_read: Option<Instant> = None;
     let (mut bad_run, mut good_run) = (0u32, 0u32);
     while !shared.quit.load(Ordering::Relaxed) {
+        // Yenileme hızı saniyede bir yeniden okunur: ekran ayarı değişmiş olabilir. Dururken de
+        // okunur: yeniden sayıp saymayacağına bu hıza bakılarak karar verilir.
+        if hz_read.map(|t| t.elapsed() > Duration::from_secs(1)).unwrap_or(true) {
+            hz_read = Some(Instant::now());
+            shared.millihertz.store(timing().map(|t| (t.hz * 1000.0) as u32).unwrap_or(0), Ordering::Relaxed);
+        }
         let step = shared.step.load(Ordering::Relaxed);
         if step == 0 {
             count = 0;
             last = None;
             std::thread::park_timeout(Duration::from_millis(500));
             continue;
-        }
-        // Yenileme hızı saniyede bir yeniden okunur: ekran ayarı değişmiş olabilir.
-        if hz_read.map(|t| t.elapsed() > Duration::from_secs(1)).unwrap_or(true) {
-            hz_read = Some(Instant::now());
-            shared.millihertz.store(timing().map(|t| (t.hz * 1000.0) as u32).unwrap_or(0), Ordering::Relaxed);
         }
         let period = match shared.millihertz.load(Ordering::Relaxed) {
             0 => 1.0 / 60.0,
@@ -400,6 +414,40 @@ mod tests {
         assert_eq!(divisor(0.0, 30.0), None);
         assert_eq!(divisor(f32::NAN, 30.0), None);
         assert_eq!(divisor(60.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_smoothness_target_never_falls_below_itself_on_fast_displays() {
+        // (ekranın yenileme hızı, kaç yenilemede bir kare)
+        let steps = [
+            (50.0, 1), // ekran yetmiyor: 50 kare
+            (59.94, 1),
+            (60.0, 1),
+            (75.0, 1),
+            (90.0, 1),
+            (100.0, 1),
+            (119.88, 2),
+            (120.0, 2),
+            (143.86, 2), // 72 kare
+            (144.0, 2),
+            (165.0, 2), // 82,5 kare
+            (180.0, 3),
+            (240.0, 4),
+            (360.0, 6),
+        ];
+        for (hz, k) in steps {
+            assert_eq!(divisor_at_least(hz, 60.0), Some(k), "{hz} Hz");
+        }
+        // Yaygın bütün hızlarda: ya en az 57 kare ya da ekranın kendi hızı; gereğinden çoğu da çizilmez.
+        for hz in 20..=1000 {
+            let hz = hz as f32;
+            let k = divisor_at_least(hz, 60.0).unwrap() as f32;
+            assert!(hz / k >= 57.0 || k == 1.0, "{hz} Hz: {} kare", hz / k);
+            assert!(hz / (k + 1.0) < 57.0, "{hz} Hz: {} kare yeterdi", hz / (k + 1.0));
+        }
+        assert_eq!(divisor_at_least(0.0, 60.0), None);
+        assert_eq!(divisor_at_least(f32::NAN, 60.0), None);
+        assert_eq!(divisor_at_least(60.0, 0.0), None);
     }
 
     #[test]
