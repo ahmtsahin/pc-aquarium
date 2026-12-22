@@ -1218,6 +1218,9 @@ struct App {
     saver_origin: Option<(f64, f64)>,
     check_t: Instant,
     covered: bool,
+    /// Windows: kapanan masaüstü beklenirken son bakışta yerinde miydi (bkz. `follow_desktop`)?
+    #[cfg(windows)]
+    desktop_seen: bool,
     selftest_done: bool,
     /// Öz sınama: (katman, bölge, akvaryumdan önceki görüntü).
     before: Option<(isize, (i32, i32, i32, i32), Vec<u8>)>,
@@ -1328,6 +1331,8 @@ impl App {
             saver_origin: None,
             check_t: now,
             covered: false,
+            #[cfg(windows)]
+            desktop_seen: false,
             selftest_done: false,
             before: None,
             last_frame: None,
@@ -1672,6 +1677,8 @@ impl App {
         let choice = choice.effective(screens.len());
         self.screen = choice;
         match self.mode {
+            // Kapanan masaüstü bekleniyor: geri gelince seçilen ekranda açılır (bkz. `follow_desktop`).
+            Mode::Wallpaper if self.win.is_none() => {}
             Mode::Wallpaper => self.switch(el, Mode::Wallpaper),
             // Tam ekran pencere tek ekrana sığar: "hepsi" seçilirse olduğu yerde kalır.
             Mode::Fullscreen | Mode::Saver if choice != Choice::All => {
@@ -1708,6 +1715,40 @@ impl App {
         if layout.rect != win.rect || layout.parts != win.parts {
             note!("ekran düzeni değişti: duvar kâğıdı {:?} alanına yeniden yerleşiyor", "the screen layout changed: moving the wallpaper to {:?}", layout.rect);
             self.switch(el, Mode::Wallpaper);
+        }
+    }
+
+    /// Windows: duvar kâğıdı penceresi masaüstü katmanının çocuğudur; Gezgin kapanınca ya da katmanı
+    /// yeniden kurunca onunla birlikte yok edilir. Yok olduysa bırakılır (kalan yüzeyden kare istemek
+    /// her seferinde bir saniye bekletir) ve masaüstü geri gelince yeniden açılır.
+    #[cfg(windows)]
+    fn follow_desktop(&mut self, el: &ActiveEventLoop) {
+        if self.mode != Mode::Wallpaper || self.core.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(win) = &self.win {
+            if !wallpaper::alive(win.handle) {
+                note!("masaüstü katmanı kapandı; akvaryum masaüstünün geri gelmesini bekliyor", "the desktop layer is gone; the aquarium is waiting for the desktop to come back");
+                self.win = None;
+                self.check_t = now;
+                self.desktop_seen = false;
+            }
+            return;
+        }
+        if now.duration_since(self.check_t) < Duration::from_secs(1) {
+            return;
+        }
+        self.check_t = now;
+        // Gezgin masaüstünü parça parça kurar: art arda iki bakışta da yerindeyse hazır sayılır.
+        let ready = wallpaper::desktop_ready();
+        if !std::mem::replace(&mut self.desktop_seen, ready) || !ready {
+            return;
+        }
+        match self.open(el, Mode::Wallpaper) {
+            Ok(()) => note!("masaüstü geri geldi; akvaryum yeniden yerinde", "the desktop is back; the aquarium is in place again"),
+            // Masaüstü bu arada yine kapanmış olabilir: bir saniye sonra yeniden denenir.
+            Err(e) => note!("duvar kâğıdı yeniden yerleştirilemedi: {}", "could not put the wallpaper back: {}", e),
         }
     }
 
@@ -1854,7 +1895,7 @@ impl App {
 
     /// İki kare arasındaki hedef süre.
     fn interval(&mut self, now: Instant) -> Duration {
-        if self.hidden {
+        if self.hidden || self.win.is_none() {
             return Duration::from_millis(200);
         }
         if self.mode == Mode::Wallpaper && self.covered && !self.cli.no_throttle {
@@ -2543,6 +2584,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(target_os = "linux")]
         self.look_around(el);
+        #[cfg(windows)]
+        self.follow_desktop(el);
         if self.cli.selftest {
             self.selftest();
             self.selftest_after_switch(el);

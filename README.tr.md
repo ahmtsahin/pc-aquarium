@@ -83,6 +83,7 @@ Duvar kâğıdı modunda pencere klavye almaz; ayarlar ve çıkış **bildirim a
 menüsündedir. Açılışta duvar kâğıdı olarak başlatma seçeneği de oradadır (programın o anki
 konumunu kaydeder; dosyayı taşırsan seçeneği kapatıp yeniden aç). Masaüstüne tıklamak yem atar; sağ tık
 masaüstünün kendi menüsünü açtığı için bu modda balıkları **orta tık** (macOS'ta **Option+tık** da) ürkütür.
+Windows'ta Gezgin yeniden başlarsa duvar kâğıdı birkaç saniye içinde kendiliğinden geri gelir.
 
 ### Linux
 

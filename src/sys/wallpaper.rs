@@ -471,6 +471,19 @@ fn find_desktop_quiet() -> Option<Desktop> {
     }
 }
 
+/// Pencere hâlâ duruyor mu? Duvar kâğıdı penceresi masaüstü katmanının çocuğudur: Gezgin kapanınca
+/// ya da katmanı yeniden kurunca onunla birlikte yok edilir.
+#[cfg(windows)]
+pub fn alive(handle: isize) -> bool {
+    unsafe { IsWindow(handle as HWND) != 0 }
+}
+
+/// Masaüstü, simgelerin görünümüyle birlikte yerinde mi? Gezgin kapalıyken ya da daha açılırken değildir.
+#[cfg(windows)]
+pub fn desktop_ready() -> bool {
+    find_desktop_quiet().is_some_and(|d| !d.def_view.is_null())
+}
+
 /// İmleç masaüstünün üstündeyse (başka bir pencerenin değil) pencere içi konumu.
 #[cfg(windows)]
 pub fn cursor_on_desktop(own: isize) -> Option<(i32, i32)> {

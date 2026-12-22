@@ -200,7 +200,8 @@ Numbers, country names and the names of system programs follow the language too.
 - If the GPU struggles for several seconds, the aquarium lowers the scene resolution in steps.
   After 10 seconds near the target frame rate, it tries one step up. If the frame rate drops
   again, it doubles the wait between attempts, up to two minutes. The interface stays sharp.
-- The aquarium restarts itself after a driver reset.
+- The aquarium restarts itself after a driver reset. On Windows the wallpaper also comes back by
+  itself when Explorer restarts.
 
 ## Download
 
