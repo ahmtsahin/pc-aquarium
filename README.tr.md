@@ -4,8 +4,9 @@
 
 **Bilgisayarının akvaryumu.** Çalışan her program bir balıktır: bellek kullanımı balığın boyunu,
 işlemci kullanımı yüzme hızını belirler. Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan
-baloncuklar olarak yüzeye çıkar. Rust ile yazılmıştır; pencere, tam ekran, ekran koruyucu
-ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı** olarak çalışır (Windows, macOS ve Linux).
+baloncuklar olarak yüzeye çıkar. Windows'ta ekran kartı da bir denizanasıdır. Rust ile yazılmıştır;
+pencere, tam ekran, ekran koruyucu ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı**
+olarak çalışır (Windows, macOS ve Linux).
 
 ![Gündüz](media/day.jpg)
 
@@ -48,8 +49,8 @@ Yeni açılan program kenardan yüzerek girer, kapanan hızla yüzüp gider. Kü
   Mac'ler için tek uygulama). Uygulama Apple'ın onayından geçmediği için macOS ilk açılışta engeller:
   **Sistem Ayarları**'nda **Gizlilik ve Güvenlik** bölümüne girip **Yine de Aç**'ı seç.
 
-Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi görünür. **Sol tık** yem atar,
-**sağ tık** yakındaki balıkları ürkütür.
+Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi, Windows'ta ekran kartı yükü de
+görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürkütür.
 
 | Tuş | İşlev |
 |---|---|
@@ -64,9 +65,10 @@ Balığın üstüne gelince programın bellek, işlemci ve bağlantı bilgisi g�
 | `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 
-Panelde ↓ indirme, ↑ yükleme hızıdır. Aynı trafiği iki kez saymamak için Windows ve Linux'ta
-yalnızca fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi
-numaralı `en` arayüzleri sayılır.
+Sağ üstteki panel işlemciyi, belleği, Windows'ta ekran kartının yükünü ve belleğini, bir de ağ hızını
+gösterir: ↓ indirme, ↑ yükleme. Aynı trafiği iki kez saymamak için Windows ve Linux'ta yalnızca
+fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi numaralı `en`
+arayüzleri sayılır.
 
 Windows'ta performans sayaçları varsa ekran kartını bir **denizanası** temsil eder. Yük arttıkça
 daha sık kasılır, ekran kartı belleği doldukça pembe ışık yükselir. Tümleşik kartlarda ayrılmış
@@ -75,7 +77,9 @@ ve paylaşılan bellek birlikte, harici kartlarda yalnızca ayrılmış video be
 program için en yoğun motor gösterildiğinden yüzdeler toplanmaz. Birden çok kart varsa ayrılmış
 belleği en büyük olan izlenir. Örnek veride (`--demo`) her platformda görülebilir.
 
-Sağ üstteki paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
+![Denizanasının üstüne gelince ekran kartının yükü, belleği ve onu kullanan programlar görünür](media/jellyfish.webp)
+
+Paneldeki bayraklar, programlarının o an açık bağlantılarının gittiği ülkeleri gösterir
 (sayı, bağlantı sayısıdır). **Bir bayrağın üstüne gelince** o ülkeye bağlanan programlar listelenir ve
 akvaryumda yalnızca o programların balıkları etiketlenir; `+N` yazısının üstünde sığmayan ülkeler görünür.
 
@@ -90,8 +94,9 @@ Windows'ta Gezgin yeniden başlarsa duvar kâğıdı birkaç saniye içinde kend
 Linux desteği yenidir. Ubuntu 26.04 üzerinde, elde bir Linux masaüstü olmadan yazıldı ve sınandı:
 ekransız X11 oturumlarında (Openbox, i3 ve pencere yöneticisiz; tepsi olarak Xfce paneli), ekransız
 bir Weston oturumunda ve GNOME'un pencere yöneticisi Mutter altında; KDE Plasma bölümü de Debian 12
-üzerinde ekransız bir Plasma 5.27 oturumunda. Aşağıda öteki masaüstleri için yazılanlar beklenen
-davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidir.
+üzerinde ekransız bir Plasma 5.27 oturumunda. O bölümü bir kullanıcı da NVIDIA kartlı gerçek bir
+Plasma 5.27 masaüstünde denedi ([#6](../../issues/6)). Aşağıda öteki masaüstleri için yazılanlar
+beklenen davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidir.
 
 - **Pencere ve tam ekran:** Wayland'de de X11'de de doğrudan çalışır.
 - **Duvar kâğıdı:** pencere yöneticilerinin bütün pencerelerin altında tuttuğu "masaüstü" türünde
@@ -181,10 +186,11 @@ Hata iletileri ve komut satırı çıktıları Türkçede Türkçe, öteki dille
 
 ## Gizlilik
 
-Hiçbir veri bilgisayardan dışarı gönderilmez. Program yalnızca çalışan süreçlerin adını, bellek ve
-işlemci kullanımını ve açık TCP bağlantılarını okur. Bağlantıların ülkesi, uygulamaya gömülü tabloda
-aranır: IP Geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0). İçerik dağıtım ağlarında (Cloudflare,
-Google) tablo, sunucunun gerçek yerini değil adresin kayıtlı olduğu ülkeyi gösterir.
+Hiçbir veri bilgisayardan dışarı gönderilmez. Program yalnızca çalışan süreçlerin adını, bellek,
+işlemci ve ekran kartı kullanımını, açık TCP bağlantılarını ve ağ bağdaştırıcılarının kaç bayt
+taşıdığını okur. Bağlantıların ülkesi, uygulamaya gömülü tabloda aranır: IP Geolocation by
+[DB-IP](https://db-ip.com) (CC BY 4.0). İçerik dağıtım ağlarında (Cloudflare, Google) tablo, sunucunun
+gerçek yerini değil adresin kayıtlı olduğu ülkeyi gösterir.
 
 ## Derleme
 
@@ -248,8 +254,8 @@ yetişemezse sahnenin çözünürlüğü adım adım düşer. Hedef hıza yakın
 iki dakikayı geçmez. Arayüz hep tam çözünürlükte çizilir.
 
 AMD Radeon 780M (tümleşik ekran kartı), 1920×1080: pencere ve tam ekranda saniyede 60 kare, duvar
-kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin yaklaşık %6'sı ve yaklaşık 440 MB bellek, çoğu
-ekran kartı belleği. Masaüstü başka bir pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum
+kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin %6-9'u ve yaklaşık 440 MB bellek, çoğu ekran
+kartı belleği. Masaüstü başka bir pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum
 iki ekrana yayılmışsa ikisi de kaplıyken).
 İki ekrana yayılmış (3840×1084) duvar kâğıdı da saniyede 30 kareyi tutar; sahne 0,82 ölçekle çizilir.
 
@@ -264,10 +270,12 @@ Apple M2 (Metal, 1920×1080) üzerinde duvar kâğıdı görünürken (`CVDispla
   görünür, yavaş yüzen büyük balıklar takılıyormuş gibi olurdu). Yenileme hızı sınıra tam bölünmüyorsa
   sınır aşılmadan en yakın tam bölüme inilir (144 Hz ekranda 28,8 kare). Pencere, tam ekran ve ekran
   koruyucuda 60 bir sınır değil hedeftir: 144 Hz ekranda 48 değil 72 kare çizilir.
-- Linux'ta yalnızca ekransız sınama oturumlarında çalıştırıldı (bkz. [Linux](#linux)). Ekran kartıyla
-  yalnızca WSL'de, Radeon 780M üzerinde Mesa'nın Direct3D 12 sürücüsüyle ölçüldü (1920×1080): duvar
-  kâğıdında saniyede 30 kare, yüz balıklı pencerede yaklaşık 70 kare. Bir Linux masaüstünden ölçüm
-  henüz yok.
+- Ekranların yenileme hızı farklıysa duvar kâğıdı ana ekrana, pencere ve tam ekran ise bulunduğu
+  ekrana ayak uydurur.
+- Linux'ta ekransız oturumlarda ve bir kullanıcının KDE Plasma masaüstünde denendi (bkz.
+  [Linux](#linux)). Ekran kartıyla yalnızca WSL'de, Radeon 780M üzerinde Mesa'nın Direct3D 12
+  sürücüsüyle ölçüldü (1920×1080): yüz balıkla duvar kâğıdında saniyede 30, pencerede ve tam ekranda
+  60 kare. Bir Linux masaüstünden ölçüm henüz yok.
 - Windows 10/11 ve macOS (Apple Silicon / Metal) desteklenir. Duvar kâğıdı modu Windows 11 (derleme 26300) ve macOS üzerinde denendi;
   Windows 10'un eski masaüstü katmanı düzeni de kodda desteklenir ama denenmedi.
 - Balıklar ve sahne kodla üretilir (hazır model ya da doku yok); yakın çekimde fotoğraf gerçekliğinde değildir.

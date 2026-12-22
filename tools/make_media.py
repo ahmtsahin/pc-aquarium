@@ -6,7 +6,7 @@ The aquarium renders the frames (with demo data, never your real programs) throu
 captions and encodes the results.
 
 Usage:  python tools/make_media.py target/release/pc-aquarium.exe media [scene ...]
-Scenes: stills social hero hover feed startle daynight screens reel   (all of them when none is given)
+Scenes: stills social hero hover jellyfish feed startle daynight screens reel   (all of them when none is given)
 Extra:  clip   (a full HD clip for sharing on social sites; made only when named)
 Needs:  Python with Pillow and NumPy, and ffmpeg on the PATH.
 """
@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 EXE = str(Path(sys.argv[1]).resolve())
 OUT = Path(sys.argv[2])
-WANT = set(sys.argv[3:]) or {"stills", "social", "hero", "hover", "feed", "startle", "daynight", "screens", "reel"}
+WANT = set(sys.argv[3:]) or {"stills", "social", "hero", "hover", "jellyfish", "feed", "startle", "daynight", "screens", "reel"}
 OUT.mkdir(parents=True, exist_ok=True)
 FPS = 30
 BASE = ["--demo", "--lang", "en", "--no-help"]
@@ -52,22 +52,26 @@ def frames(scene, size, seconds, extra, warm):
             buf += chunk
         return bytes(buf)
 
-    while True:
-        # 32-byte header: "REEL", frame, width, height, cursor x, cursor y, event, hour.
-        head = read(32)
-        if head is None:
-            break
-        assert head[:4] == b"REEL", head[:8]
-        _, fw, fh = struct.unpack("<III", head[4:16])
-        cx, cy = struct.unpack("<ff", head[16:24])
-        (event,) = struct.unpack("<I", head[24:28])
-        (hour,) = struct.unpack("<f", head[28:32])
-        raw = read(fw * fh * 4)
-        if raw is None:
-            break
-        rgb = np.frombuffer(raw, dtype=np.uint8).reshape(fh, fw, 4)[:, :, :3]
-        yield {"cursor": (cx, cy) if cx >= 0 else None, "event": event, "hour": hour}, rgb
-    proc.wait()
+    try:
+        while True:
+            # 32-byte header: "REEL", frame, width, height, cursor x, cursor y, event, hour.
+            head = read(32)
+            if head is None:
+                break
+            assert head[:4] == b"REEL", head[:8]
+            _, fw, fh = struct.unpack("<III", head[4:16])
+            cx, cy = struct.unpack("<ff", head[16:24])
+            (event,) = struct.unpack("<I", head[24:28])
+            (hour,) = struct.unpack("<f", head[28:32])
+            raw = read(fw * fh * 4)
+            if raw is None:
+                break
+            rgb = np.frombuffer(raw, dtype=np.uint8).reshape(fh, fw, 4)[:, :, :3]
+            yield {"cursor": (cx, cy) if cx >= 0 else None, "event": event, "hour": hour}, rgb
+    finally:
+        # A scene can be left before its end; the program is still drawing then.
+        proc.kill()
+        proc.wait()
 
 
 def make_cursor(scale):
@@ -126,7 +130,8 @@ class Overlay:
             # Top left: the bottom left belongs to the program's own notices.
             pill(d, 28 * s, 26 * s, text, font(int(27 * s)), 46 * s)
         img = Image.alpha_composite(img, layer)
-        if info["cursor"]:
+        # In a scene cut out of a larger frame the pointer can still be outside the picture.
+        if info["cursor"] and 0 <= info["cursor"][0] < img.width and 0 <= info["cursor"][1] < img.height:
             img.alpha_composite(self.cursor, (int(info["cursor"][0]), int(info["cursor"][1])))
         return img.convert("RGB")
 
@@ -166,11 +171,13 @@ class Video:
 
 
 def save_webp(path, images, fps, quality):
-    """Writes a looping animated WebP. ffmpeg does the encoding; Pillow's own encoder is far slower."""
+    """Writes a looping animated WebP. ffmpeg does the encoding; Pillow's own encoder is far slower.
+    `libwebp` codes every frame whole. `libwebp_anim` keeps blocks that changed only a little since
+    the frame before, which leaves stale squares in the smooth water without making the file smaller."""
     w, h = images[0].size
     proc = subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
-         "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", str(quality), "-compression_level", "5", "-loop", "0", "-an", str(path)],
+         "-c:v", "libwebp", "-lossless", "0", "-q:v", str(quality), "-compression_level", "5", "-loop", "0", "-an", str(path)],
         stdin=subprocess.PIPE)
     for img in images:
         proc.stdin.write(img.tobytes())
@@ -179,14 +186,22 @@ def save_webp(path, images, fps, quality):
     print(f"{path.name}: {len(images)} frames, {path.stat().st_size / 1e6:.2f} MB", flush=True)
 
 
-def scene(name, seconds, extra, clip_size, caption, video, warm, clock=False):
+def scene(name, seconds, extra, clip_size, caption, video, warm, clock=False, size=(1280, 720), cut=None, length=None):
     """Renders a scene at 1280×720. Returns every second frame, scaled down, for the looping clip;
-    all frames also go into the video, with a caption."""
-    size = (1280, 720)
+    all frames also go into the video, with a caption. `cut` (x, y, width, height) keeps only that
+    part of a frame drawn at `size`; `length` is how long the program plays the scene when only its
+    first `seconds` are wanted."""
     total = int(round(seconds * FPS))
-    plain, titled = Overlay(size, None, clock), Overlay(size, caption, clock)
+    x0, y0, w, h = cut or (0, 0, *size)
+    plain, titled = Overlay((w, h), None, clock), Overlay((w, h), caption, clock)
     keep = []
-    for n, (info, rgb) in enumerate(frames(name, size, seconds, extra, warm)):
+    for n, (info, rgb) in enumerate(frames(name, size, length or seconds, extra, warm)):
+        if n == total:
+            break
+        if cut:
+            rgb = np.ascontiguousarray(rgb[y0:y0 + h, x0:x0 + w])
+            if info["cursor"]:
+                info["cursor"] = (info["cursor"][0] - x0, info["cursor"][1] - y0)
         plain.track(info, n)
         if n % 2 == 0:
             keep.append(plain.apply(info, rgb, n).resize(clip_size, Image.LANCZOS))
@@ -232,8 +247,9 @@ if "stills" in WANT:
     shot(OUT / "sunset.jpg", full, ["--hour", "18.9", "--labels", "off", "--no-panel"], warm=70)
     shot(OUT / "night.jpg", full, ["--hour", "23.5", "--labels", "off", "--no-panel"], warm=88)
     shot(OUT / "morning.jpg", full, ["--hour", "7.1", "--labels", "off", "--no-panel"], warm=34)
-    # After 64 simulated seconds the browser whale is in the clear, so the card is its own.
-    shot(OUT / "card.jpg", full, ["--hour", "11", "--labels", "off", "--hover", "chrome", "--ui-scale", "1.5"], warm=64)
+    # After 97 simulated seconds the browser whale is in the clear, so the card is its own, and it
+    # opens beside the panel instead of over it.
+    shot(OUT / "card.jpg", full, ["--hour", "11", "--labels", "off", "--hover", "chrome", "--ui-scale", "1.5"], warm=97)
     shot(OUT / "two-screens.jpg", (3840, 1084), ["--hour", "11", "--labels", "big", "--hud-area", "0,0,1920,1080"], warm=70)
     subprocess.run([EXE, "--icon", str(OUT / "icon.png"), "--size", "256x256"], check=True)
 
@@ -243,12 +259,12 @@ if "stills" in WANT:
         tmp = OUT / "_lang.png"
         args = ["--shot", str(tmp), "--size", "1920x1080", "--warm", "52", "--demo", "--no-help", "--lang", code, "--hour", "11", "--labels", "off", "--ui-scale", "2"]
         subprocess.run([EXE] + args, stderr=subprocess.DEVNULL, check=True)
-        cells.append(Image.open(tmp).convert("RGB").crop((1920 - 760, 0, 1920, 400)))
+        cells.append(Image.open(tmp).convert("RGB").crop((1920 - 760, 0, 1920, 540)))
         tmp.unlink()
-    grid = Image.new("RGB", (760 * 4, 400 * 2))
+    grid = Image.new("RGB", (760 * 4, 540 * 2))
     for i, cell in enumerate(cells):
-        grid.paste(cell, ((i % 4) * 760, (i // 4) * 400))
-    grid = grid.resize((1900, 500), Image.LANCZOS)
+        grid.paste(cell, ((i % 4) * 760, (i // 4) * 540))
+    grid = grid.resize((1900, 675), Image.LANCZOS)
     grid.save(OUT / "languages.jpg", quality=90, optimize=True, progressive=True)
     print(f"languages.jpg: {(OUT / 'languages.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
 
@@ -325,9 +341,18 @@ if "hero" in WANT or video:
         save_webp(OUT / "hero.webp", keep, 15, 54)
 
 if "hover" in WANT or video:
-    keep = scene("hover", 10, ["--labels", "off", "--hour", "10.5", "--hover", "chrome", "--ui-scale", "1.3"], (896, 504), "Hover a fish or a flag to see who it is and where it connects", video, warm=63)
+    # The whale swims by on the left here, so its card opens beside the panel.
+    keep = scene("hover", 9, ["--labels", "off", "--hour", "10.5", "--hover", "chrome", "--ui-scale", "1.15"], (896, 504), "Hover a fish or a flag to see who it is and where it connects", video, warm=95.6)
     if "hover" in WANT:
         save_webp(OUT / "hover.webp", keep, 15, 58)
+
+if "jellyfish" in WANT or video:
+    # The first half of a hover scene: the pointer goes to the jellyfish and rests on it. The sample GPU
+    # load and its memory peak together around second 67. The frame is drawn larger and cut down to
+    # the jellyfish, its card and the fish near them.
+    keep = scene("hover", 7, ["--labels", "off", "--no-panel", "--hour", "10.5", "--hover", "gpu", "--ui-scale", "1.9"], (896, 504), "The jellyfish is your graphics card", video, warm=64.8, size=(1920, 1080), cut=(60, 40, 1440, 810), length=14)
+    if "jellyfish" in WANT:
+        save_webp(OUT / "jellyfish.webp", keep, 15, 58)
 
 if "feed" in WANT or video:
     keep = scene("feed", 8, CLEAN, (640, 360), "Left click: drop food", video, warm=40)

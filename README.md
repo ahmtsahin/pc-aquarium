@@ -41,6 +41,8 @@ installer, no runtime, no account, no telemetry.
 - 💨 **Speed is CPU.** An idle program drifts. A busy one races around and pants bubbles from its gills.
 - 🫧 **Bubbles are network connections.** Each one carries the flag of the country the connection
   goes to. Local network traffic gets a `LAN` bubble.
+- 🪼 **The jellyfish is your GPU** (on Windows). Its bell pulses faster under load and fills with
+  pink light as graphics memory fills up.
 - 🚪 **Open a program and its fish swims in** from the edge. Close it and the fish swims away.
 - 🐳 **Outgrow 2 GB and it becomes a whale.** A program that swells while you watch turns into a
   humpback on the spot, and turns back once it slims down.
@@ -101,9 +103,9 @@ shell, the session and the file manager are the groupers.
 
 ### Ask any fish who it is
 
-Hover a fish to see the program behind it: memory, CPU, open connections and the countries it
-talks to. Hover a flag in the panel to see **which programs are connected to that country**; only
-their fish stay labelled in the tank.
+Hover a fish to see the program behind it: memory, CPU, open connections, the countries it talks
+to and, on Windows, its GPU load. Hover a flag in the panel to see **which programs are connected
+to that country**; only their fish stay labelled in the tank.
 
 <p align="center">
   <img src="media/hover.webp" width="100%" alt="Hovering a whale shows its info card; hovering a flag lists the programs connected to that country">
@@ -115,7 +117,7 @@ their fish stay labelled in the tank.
 <br>
 
 <p align="center">
-  <img src="media/card.jpg" width="100%" alt="Google Chrome as a humpback whale: 2.75 GB of memory, 21 connections to six countries">
+  <img src="media/card.jpg" width="100%" alt="Google Chrome as a humpback whale: 1.34 GB of memory, 5.2% of the GPU, 21 connections to six countries">
 </p>
 
 </details>
@@ -140,17 +142,34 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 
 - **CPU load is the current.** The harder your processor works, the stronger the water moves.
 - **Memory pressure clouds the water.** As RAM fills up, the tank gets murkier.
-- **The system panel** shows CPU, memory, network speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
+- **The system panel** shows CPU and memory, GPU load and graphics memory (on Windows), network
+  speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
   Windows and Linux count physical adapters to avoid counting the same traffic twice.
   On macOS, the panel counts numbered `en` interfaces such as `en0` for Wi-Fi and Ethernet.
-- **One jellyfish represents the GPU** on Windows when performance counters are available.
-  Its bell pulses faster under load and fills with pink light as GPU memory fills up.
-  Integrated GPUs include dedicated and shared memory. Discrete GPUs show dedicated VRAM.
-  Hover it to see the five most active programs and highlight their fish. Each program and the
-  whole card report their busiest engine, so the percentages need not add up. With multiple GPUs,
-  the aquarium follows the hardware adapter with the most dedicated memory. Try it anywhere with
-  `--demo`.
 - **Little notices** tell you which program just joined the tank and which one swam away.
+
+### The jellyfish is your GPU
+
+One jellyfish stands for the graphics card. Its bell pulses faster under load and fills with pink
+light as graphics memory fills up. Hover it to see the five programs that keep the card busiest;
+their fish light up and get their names.
+
+<p align="center">
+  <img src="media/jellyfish.webp" width="100%" alt="Hovering the jellyfish shows the GPU load, the graphics memory and the programs using the card; their fish are labelled">
+</p>
+
+<details>
+<summary><b>Where the GPU figures come from</b></summary>
+
+<br>
+
+- The jellyfish appears on Windows when performance counters are available. On macOS and Linux the
+  aquarium does not read the GPU yet; there `--demo` shows the jellyfish with sample data.
+- Integrated GPUs include dedicated and shared memory. Discrete GPUs show dedicated VRAM.
+- Each program and the whole card report their busiest engine, so the percentages need not add up.
+- With multiple GPUs, the aquarium follows the hardware adapter with the most dedicated memory.
+
+</details>
 
 ### Lives on your desktop
 
@@ -162,8 +181,9 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 - **A tray / menu bar icon** holds every setting, including starting as wallpaper at login.
 - **On Linux** it lives in the desktop layer of your window manager; what that means on each
   desktop is in the [Linux](#linux) section.
-- **Smooth by design.** The 30 FPS wallpaper is locked to your display's refresh, so slow
-  swimmers glide instead of stuttering.
+- **Smooth by design.** Frames keep step with your display's refresh, so slow swimmers glide
+  instead of stuttering: 30 FPS as a wallpaper, about 60 in a window or fullscreen (72 on a 144 Hz
+  display).
 
 ### One aquarium across all your screens
 
@@ -202,6 +222,8 @@ Numbers, country names and the names of system programs follow the language too.
 - If the GPU struggles for several seconds, the aquarium lowers the scene resolution in steps.
   After 10 seconds near the target frame rate, it tries one step up. If the frame rate drops
   again, it doubles the wait between attempts, up to two minutes. The interface stays sharp.
+- Start it with `--eco` to save power: a window or fullscreen aquarium then drops to 30 FPS while
+  you leave it alone.
 - The aquarium restarts itself after a driver reset. On Windows the wallpaper also comes back by
   itself when Explorer restarts.
 
@@ -230,8 +252,9 @@ Download it from the [latest release](../../releases/latest). There is nothing t
 Linux support is new. It was written and tested on Ubuntu 26.04 without a Linux desktop at hand:
 in headless X11 sessions (Openbox, i3 and no window manager, with the Xfce panel as the tray), in
 a headless Weston session, and under Mutter, the window manager of GNOME; the KDE Plasma part in a
-headless Plasma 5.27 session on Debian 12. What the table says about other desktops is how they
-are expected to behave; reports from real desktops are welcome.
+headless Plasma 5.27 session on Debian 12, and by a user on a real Plasma 5.27 desktop with an
+NVIDIA card ([#6](../../issues/6)). What the table says about other desktops is how they are
+expected to behave; reports from real desktops are welcome.
 
 | | |
 |---|---|
@@ -295,8 +318,9 @@ data, screenshot, language, autostart at login, quit.
 
 **Nothing leaves your computer.** PC Aquarium makes no network requests at all.
 
-- It reads the names, memory and CPU use of running processes, and the list of open TCP
-  connections. That is the same information Task Manager shows.
+- It reads the names, memory, CPU and GPU use of running processes, the list of open TCP
+  connections, and how many bytes the network adapters have carried. That is the same information
+  Task Manager and Resource Monitor show.
 - The country of a connection is looked up in a table **built into the exe**, so no address is
   ever sent anywhere to be resolved. Behind content delivery networks the table gives the country
   the address is registered in, not where the server really sits.
@@ -314,16 +338,16 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 19,500 lines (3,300 of them the Linux layer), plus ~950 lines of Objective-C (`src/sys/macos.m`) and ~970 lines of WGSL shaders |
+| **Language** | Rust, about 20,600 lines (3,300 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
-| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), `/proc` on Linux (processes, memory from `statm`, the kernel's TCP table), an embedded binary-search table for countries |
-| **OS integration** | [`windows-sys`](https://crates.io/crates/windows-sys) on Windows; Cocoa, CoreGraphics, CoreVideo (`CVDisplayLink`), and `libproc` on macOS; [`x11rb`](https://crates.io/crates/x11rb) for the desktop layer and a small hand-written D-Bus client for the tray icon on Linux |
+| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), `/proc` on Linux (processes, memory from `statm`, the kernel's TCP table), the GPU performance counters (Windows), the byte counters of the network adapters (`GetIfTable2` on Windows, `sysinfo` elsewhere), an embedded binary-search table for countries |
+| **OS integration** | [`windows-sys`](https://crates.io/crates/windows-sys) and [`windows`](https://crates.io/crates/windows) on Windows; Cocoa, CoreGraphics, CoreVideo (`CVDisplayLink`), and `libproc` on macOS; [`x11rb`](https://crates.io/crates/x11rb) for the desktop layer and a small hand-written D-Bus client for the tray icon on Linux |
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 60 unit tests on Windows and 76 on Linux, from fish behaviour to the tray menu |
+| **Tests** | 80 unit tests on Windows and 108 on Linux, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 
@@ -365,8 +389,8 @@ src/
 ├── hud.rs           panel, info cards, labels, notices
 ├── flags.rs         the flags, drawn in code
 ├── lang.rs          the eight interface languages and their translation table
-└── sys/             processes, connections, countries, settings, tray icon,
-    │                wallpaper layer, screens, refresh-locked timing
+└── sys/             processes, connections, countries, GPU load, network speeds,
+    │                settings, tray icon, wallpaper layer, screens, refresh-locked timing
     └── linux/       the Linux layer: /proc, the X11 desktop layer, the D-Bus tray icon
 tools/make_media.py  renders the pictures and clips on this page
 tools/release.ps1    builds the Windows exe for publishing, without local paths in it
@@ -450,8 +474,8 @@ Measured on an AMD Radeon 780M (integrated graphics) at 1920×1080:
 
 | | |
 |---|---|
-| Window or fullscreen | 60 frames per second |
-| Live wallpaper | 30 frames per second, about 6% of one CPU core, about 440 MB of memory, most of it graphics memory |
+| Window or fullscreen | 60 frames per second on a 60 Hz display |
+| Live wallpaper | 30 frames per second, 6 to 9% of one CPU core, about 440 MB of memory, most of it graphics memory |
 | Wallpaper across two screens (3840×1084) | 30 frames per second |
 | Desktop fully covered by windows | 2 frames per second |
 
@@ -470,11 +494,12 @@ Measured on Apple M2 (Metal) at 1920×1080:
   layout that the code also handles but that has not been tested.
 - The fish and the scenery are generated by code. They look good from the couch, not under a
   microscope.
-- Across several monitors the frame timing follows the main display.
-- On Linux it has run in headless test sessions only (see [Linux](#linux)). With a graphics card it
-  was measured in WSL alone, on the Radeon 780M through Mesa's Direct3D 12 driver, at 1920×1080:
-  30 frames per second as a wallpaper and about 70 in a window with a hundred fish. There are no
-  measurements from a Linux desktop yet.
+- When your monitors have different refresh rates, the wallpaper keeps step with the main one. A
+  window or fullscreen aquarium keeps step with the monitor it is on.
+- On Linux it was tested in headless sessions and, by a user, on one KDE Plasma desktop (see
+  [Linux](#linux)). With a graphics card it was measured in WSL alone, on the Radeon 780M through
+  Mesa's Direct3D 12 driver, at 1920×1080: 30 frames per second as a wallpaper and 60 in a window or
+  fullscreen with a hundred fish. There are no measurements from a Linux desktop yet.
 
 ## Credits
 
