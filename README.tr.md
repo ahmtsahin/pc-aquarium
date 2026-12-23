@@ -133,8 +133,9 @@ beklenen davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidi
   (`nvidia-smi` de onu kullanır), AMD kartları `amdgpu` sürücüsünün dosyalarından. NVIDIA'da bir
   programın payı son altı saniyenin ortalamasıdır, çünkü sürücü yalnızca o an yakaladığı programları
   yazar. AMD'de yalnızca kendi programlarının payı okunabilir. Kendini kapatmış kart, okumak için
-  uyandırılmaz. Intel kartları henüz okunmaz. Elde böyle kartlı bir Linux masaüstü olmadan yazıldı;
-  gelecek bildirimler değerlidir.
+  uyandırılmaz. Intel kartları henüz okunmaz. Bir kullanıcı GeForce GTX 1070 Ti'de (Debian 12,
+  KDE Plasma 5.27) çalıştığını doğruladı. Gerçek bir AMD kartında henüz denenmedi; gelecek
+  bildirimler değerlidir.
 - **Kare zamanlaması:** 30 karelik duvar kâğıdı zamanlayıcıyla tutulur, ekranın yenilemesine
   kilitlenmez. Ekran pencerelerle kaplıyken 2 kareye düşme, yalnızca X11 pencerelerini görür.
 - **Ekran kartı:** Vulkan. Vulkan sürücüsü olmayan yerde (sanal makine, WSL) yazılımla çizer:
