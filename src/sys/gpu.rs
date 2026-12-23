@@ -1,5 +1,5 @@
 //! Tek kartı DXGI kimliğiyle izler. PDH sorgusu yalnızca örnekleme iş parçacığında yaşar.
-use super::{GpuProgram, GpuStats, ProcEntry};
+use super::{GpuSample, GpuStats};
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
 use windows::core::PCWSTR;
@@ -85,7 +85,7 @@ impl Monitor {
         })
     }
 
-    pub fn sample(&mut self) -> Option<Sample> {
+    pub fn sample(&mut self) -> Option<GpuSample> {
         if unsafe { PdhCollectQueryData(self.query) } != 0 {
             return None;
         }
@@ -112,7 +112,7 @@ impl Monitor {
             }
         });
         stats.load = totals.into_values().reduce(f32::max).map(|v| v.min(100.0));
-        (stats.load.is_some() || stats.used_mb.is_some()).then_some(Sample { stats, by_pid })
+        (stats.load.is_some() || stats.used_mb.is_some()).then_some(GpuSample { stats, by_pid })
     }
 }
 
@@ -154,34 +154,6 @@ fn counters(counter: isize, buffer: &mut Vec<u64>, mut visit: impl FnMut(&str, f
     }
 }
 
-pub struct Sample {
-    stats: GpuStats,
-    by_pid: HashMap<u32, Vec<(u32, f32)>>,
-}
-
-impl Sample {
-    // Aynı motoru paylaşan süreçleri topla. Paralel çalışan motorların en yoğunu esas alınır.
-    pub fn program(&mut self, entry: &ProcEntry, pids: &[u32]) {
-        let mut engines = HashMap::new();
-        for pid in pids {
-            if let Some(values) = self.by_pid.get(pid) {
-                for &(engine, value) in values {
-                    *engines.entry(engine).or_insert(0.0) += value;
-                }
-            }
-        }
-        let load = engines.into_values().fold(0.0, f32::max).min(100.0);
-        if load >= 0.05 {
-            self.stats.programs.push(GpuProgram { key: entry.key.clone(), title: entry.title().into(), load });
-        }
-    }
-
-    pub fn finish(mut self) -> GpuStats {
-        self.stats.programs.sort_by(|a, b| b.load.total_cmp(&a.load).then(a.key.cmp(&b.key)));
-        self.stats
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,16 +174,9 @@ mod tests {
     }
 
     #[test]
-    fn isolates_adapter_and_groups_pids_by_engine() {
+    fn reads_only_the_engines_of_the_chosen_adapter() {
         let name = "pid_123_luid_0x00000000_0x0000ABCD_phys_0_eng_11_engtype_3D";
         assert_eq!(engine_id(name, "luid_0x00000000_0x0000abcd_"), Some((123, 11)));
         assert_eq!(engine_id(name, "luid_0x00000000_0x00001234_"), None);
-        let mut sample = Sample {
-            stats: GpuStats::default(),
-            by_pid: HashMap::from([(123, vec![(11, 40.0), (3, 55.0)]), (456, vec![(11, 30.0)])]),
-        };
-        let demo = super::super::demo::Demo::new(1).step(1.0);
-        sample.program(&demo.entries[0], &[123, 456]);
-        assert_eq!(sample.finish().programs[0].load, 70.0);
     }
 }

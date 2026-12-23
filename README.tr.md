@@ -4,9 +4,9 @@
 
 **Bilgisayarının akvaryumu.** Çalışan her program bir balıktır: bellek kullanımı balığın boyunu,
 işlemci kullanımı yüzme hızını belirler. Ağ bağlantıları, gittikleri ülkenin bayrağını taşıyan
-baloncuklar olarak yüzeye çıkar. Windows'ta ekran kartı da bir denizanasıdır. Rust ile yazılmıştır;
-pencere, tam ekran, ekran koruyucu ya da masaüstü simgelerinin arkasında **canlı duvar kâğıdı**
-olarak çalışır (Windows, macOS ve Linux).
+baloncuklar olarak yüzeye çıkar. Windows ve Linux'ta ekran kartı da bir denizanasıdır. Rust ile
+yazılmıştır; pencere, tam ekran, ekran koruyucu ya da masaüstü simgelerinin arkasında **canlı duvar
+kâğıdı** olarak çalışır (Windows, macOS ve Linux).
 
 ![Gündüz](media/day.jpg)
 
@@ -65,17 +65,18 @@ görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürküt�
 | `G` | Sıradaki dil |
 | `Esc` | Çıkış |
 
-Sağ üstteki panel işlemciyi, belleği, Windows'ta ekran kartının yükünü ve belleğini, bir de ağ hızını
-gösterir: ↓ indirme, ↑ yükleme. Aynı trafiği iki kez saymamak için Windows ve Linux'ta yalnızca
-fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi numaralı `en`
-arayüzleri sayılır.
+Sağ üstteki panel işlemciyi, belleği, Windows ve Linux'ta ekran kartının yükünü ve belleğini, bir de
+ağ hızını gösterir: ↓ indirme, ↑ yükleme. Aynı trafiği iki kez saymamak için Windows ve Linux'ta
+yalnızca fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi
+numaralı `en` arayüzleri sayılır.
 
-Windows'ta performans sayaçları varsa ekran kartını bir **denizanası** temsil eder. Yük arttıkça
-daha sık kasılır, ekran kartı belleği doldukça pembe ışık yükselir. Tümleşik kartlarda ayrılmış
-ve paylaşılan bellek birlikte, harici kartlarda yalnızca ayrılmış video belleği gösterilir.
-Üstüne gelince en etkin beş program listelenir ve balıkları vurgulanır. Kart ve her
-program için en yoğun motor gösterildiğinden yüzdeler toplanmaz. Birden çok kart varsa ayrılmış
-belleği en büyük olan izlenir. Örnek veride (`--demo`) her platformda görülebilir.
+Ekran kartını bir **denizanası** temsil eder: Windows'ta performans sayaçları varsa, Linux'ta NVIDIA
+ve AMD kartlarında (bkz. [Linux](#linux)). Yük arttıkça daha sık kasılır, ekran kartı belleği
+doldukça pembe ışık yükselir. Tümleşik kartlarda ayrılmış ve paylaşılan bellek birlikte, harici
+kartlarda yalnızca ayrılmış video belleği gösterilir. Üstüne gelince en etkin beş program listelenir
+ve balıkları vurgulanır. Kart ve her program için en yoğun motor gösterildiğinden yüzdeler
+toplanmaz. Birden çok kart varsa ayrılmış belleği en büyük olan izlenir. Örnek veride (`--demo`) her
+platformda görülebilir.
 
 ![Denizanasının üstüne gelince ekran kartının yükü, belleği ve onu kullanan programlar görünür](media/jellyfish.webp)
 
@@ -128,6 +129,12 @@ beklenen davranıştır; gerçek masaüstlerinden gelecek bildirimler değerlidi
   masaüstü simgeleri katmanının altındayken çalışmaz: imleci o katman alır.
 - **Programlar ve bağlantılar:** `/proc`'tan okunur. Bağlantılar kendi programların için gösterilir;
   başka kullanıcıların hizmetlerininkini bir programa bağlamak (`ss -p`'de olduğu gibi) yönetici ister.
+- **GPU denizanası:** NVIDIA kartları, sürücüyle birlikte gelen NVML kitaplığından okunur
+  (`nvidia-smi` de onu kullanır), AMD kartları `amdgpu` sürücüsünün dosyalarından. NVIDIA'da bir
+  programın payı son altı saniyenin ortalamasıdır, çünkü sürücü yalnızca o an yakaladığı programları
+  yazar. AMD'de yalnızca kendi programlarının payı okunabilir. Kendini kapatmış kart, okumak için
+  uyandırılmaz. Intel kartları henüz okunmaz. Elde böyle kartlı bir Linux masaüstü olmadan yazıldı;
+  gelecek bildirimler değerlidir.
 - **Kare zamanlaması:** 30 karelik duvar kâğıdı zamanlayıcıyla tutulur, ekranın yenilemesine
   kilitlenmez. Ekran pencerelerle kaplıyken 2 kareye düşme, yalnızca X11 pencerelerini görür.
 - **Ekran kartı:** Vulkan. Vulkan sürücüsü olmayan yerde (sanal makine, WSL) yazılımla çizer:

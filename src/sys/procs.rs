@@ -276,7 +276,7 @@ struct MacProc {
 
 pub struct Sampler {
     networks: super::network::Monitor,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     gpu: Option<super::gpu::Monitor>,
     sys: System,
     geo: Option<Geo>,
@@ -443,7 +443,7 @@ impl Sampler {
         Sampler {
             sys,
             networks: super::network::Monitor::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             gpu: super::gpu::Monitor::new(),
             geo: Geo::load(),
             cores,
@@ -648,9 +648,9 @@ impl Sampler {
 
         // Okunaklı adlar her ölçümde geçerli dile göre seçilir: dil değişince adlar da değişir.
         let lang = crate::lang::current();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let mut gpu = self.gpu.as_mut().and_then(|m| m.sample());
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(data) = &mut gpu {
             for e in &school {
                 data.program(e, &[e.pid]);
@@ -662,7 +662,7 @@ impl Sampler {
                 let (conns, countries, fresh) = net_of(&g.pids);
                 let detail = friendly(&key).map(|n| n.get(lang)).unwrap_or("").to_string();
                 let entry = ProcEntry { category: categorize(&key), key, name: g.name, detail, school: false, mem_mb: g.mem as f32 / 1048576.0, cpu: g.cpu, procs: g.procs, pid: g.top_pid, conns, countries, fresh };
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 if let Some(data) = &mut gpu {
                     data.program(&entry, &g.pids);
                 }
@@ -704,9 +704,9 @@ impl Sampler {
         Snapshot {
             entries: solo,
             traffic,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             gpu: gpu.map(|data| data.finish()),
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             gpu: None,
             cpu_total: self.sys.global_cpu_usage(),
             mem_used_gb: self.sys.used_memory() as f32 / 1073741824.0,
@@ -793,8 +793,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
-    #[ignore = "requires Windows GPU performance counters and a network adapter"]
+    #[cfg(any(windows, target_os = "linux"))]
+    #[ignore = "requires a graphics card whose load can be read and a network adapter"]
     fn live_gpu_and_network() {
         let mut sampler = Sampler::new();
         assert!(sampler.sample().traffic.is_none());

@@ -7,6 +7,8 @@ mod gpu;
 mod network;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+use linux::gpu;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod net;
 pub mod procs;
@@ -181,6 +183,38 @@ impl GpuStats {
 
     pub fn active(&self, key: &str) -> bool {
         self.programs.iter().take(5).any(|p| p.key == key)
+    }
+}
+
+/// Ekran kartının tek ölçümü: kartın kendisi ve her sürecin motor başına kullanımı (yüzde).
+#[cfg(any(windows, target_os = "linux"))]
+pub struct GpuSample {
+    pub stats: GpuStats,
+    /// Süreç numarası → (motor, yüzde).
+    pub by_pid: std::collections::HashMap<u32, Vec<(u32, f32)>>,
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl GpuSample {
+    // Aynı motoru paylaşan süreçleri topla. Paralel çalışan motorların en yoğunu esas alınır.
+    pub fn program(&mut self, entry: &ProcEntry, pids: &[u32]) {
+        let mut engines = std::collections::HashMap::new();
+        for pid in pids {
+            if let Some(values) = self.by_pid.get(pid) {
+                for &(engine, value) in values {
+                    *engines.entry(engine).or_insert(0.0) += value;
+                }
+            }
+        }
+        let load = engines.into_values().fold(0.0, f32::max).min(100.0);
+        if load >= 0.05 {
+            self.stats.programs.push(GpuProgram { key: entry.key.clone(), title: entry.title().into(), load });
+        }
+    }
+
+    pub fn finish(mut self) -> GpuStats {
+        self.stats.programs.sort_by(|a, b| b.load.total_cmp(&a.load).then(a.key.cmp(&b.key)));
+        self.stats
     }
 }
 
@@ -381,6 +415,22 @@ pub fn tr<'a>(tr: &'a str, en: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_program_is_as_busy_as_its_busiest_engine() {
+        let mut sample = GpuSample {
+            stats: GpuStats::default(),
+            by_pid: std::collections::HashMap::from([(123, vec![(11, 40.0), (3, 55.0)]), (456, vec![(11, 30.0)]), (789, vec![(3, 0.01)])]),
+        };
+        let demo = demo::Demo::new(1).step(1.0);
+        sample.program(&demo.entries[0], &[123, 456]);
+        // Kartı neredeyse hiç kullanmayan program listeye girmez.
+        sample.program(&demo.entries[1], &[789]);
+        let stats = sample.finish();
+        assert_eq!(stats.programs.len(), 1);
+        assert_eq!((stats.programs[0].key.as_str(), stats.programs[0].load), (demo.entries[0].key.as_str(), 70.0));
+    }
 
     #[test]
     fn language_picks_between_the_two_texts() {

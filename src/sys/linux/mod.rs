@@ -1,6 +1,7 @@
 //! Linux katmanı: Windows'ta Win32'nin, macOS'ta `macos.m`'nin yaptığı işler burada toplanır.
 //!
 //! * `procfs`: süreçler ve TCP bağlantıları (`/proc`).
+//! * `gpu` ve `nvml`: ekran kartının yükü, belleği ve onu kullanan programlar (AMD, NVIDIA).
 //! * `x11`: ekranlar, masaüstü katmanı, imleç (X11; Wayland oturumlarında XWayland).
 //! * `dbus` ve `tray`: sistem tepsisi simgesi ve menüsü.
 //! * `plasma`: KDE Plasma'da masaüstünün, altındaki akvaryumu gösterecek biçimde saydamlaştırılması.
@@ -9,6 +10,8 @@
 //! sistemin yazı tipi ve kapanma sinyalleri.
 
 pub mod dbus;
+pub mod gpu;
+mod nvml;
 pub mod plasma;
 pub mod procfs;
 pub mod tray;

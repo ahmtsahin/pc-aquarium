@@ -41,8 +41,8 @@ installer, no runtime, no account, no telemetry.
 - 💨 **Speed is CPU.** An idle program drifts. A busy one races around and pants bubbles from its gills.
 - 🫧 **Bubbles are network connections.** Each one carries the flag of the country the connection
   goes to. Local network traffic gets a `LAN` bubble.
-- 🪼 **The jellyfish is your GPU** (on Windows). Its bell pulses faster under load and fills with
-  pink light as graphics memory fills up.
+- 🪼 **The jellyfish is your GPU** (on Windows, and on Linux with an NVIDIA or AMD card). Its bell
+  pulses faster under load and fills with pink light as graphics memory fills up.
 - 🚪 **Open a program and its fish swims in** from the edge. Close it and the fish swims away.
 - 🐳 **Outgrow 2 GB and it becomes a whale.** A program that swells while you watch turns into a
   humpback on the spot, and turns back once it slims down.
@@ -104,8 +104,8 @@ shell, the session and the file manager are the groupers.
 ### Ask any fish who it is
 
 Hover a fish to see the program behind it: memory, CPU, open connections, the countries it talks
-to and, on Windows, its GPU load. Hover a flag in the panel to see **which programs are connected
-to that country**; only their fish stay labelled in the tank.
+to and, on Windows and Linux, its GPU load. Hover a flag in the panel to see **which programs are
+connected to that country**; only their fish stay labelled in the tank.
 
 <p align="center">
   <img src="media/hover.webp" width="100%" alt="Hovering a whale shows its info card; hovering a flag lists the programs connected to that country">
@@ -142,8 +142,8 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
 
 - **CPU load is the current.** The harder your processor works, the stronger the water moves.
 - **Memory pressure clouds the water.** As RAM fills up, the tank gets murkier.
-- **The system panel** shows CPU and memory, GPU load and graphics memory (on Windows), network
-  speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
+- **The system panel** shows CPU and memory, GPU load and graphics memory (on Windows and Linux),
+  network speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
   Windows and Linux count physical adapters to avoid counting the same traffic twice.
   On macOS, the panel counts numbered `en` interfaces such as `en0` for Wi-Fi and Ethernet.
 - **Little notices** tell you which program just joined the tank and which one swam away.
@@ -163,8 +163,9 @@ their fish light up and get their names.
 
 <br>
 
-- The jellyfish appears on Windows when performance counters are available. On macOS and Linux the
-  aquarium does not read the GPU yet; there `--demo` shows the jellyfish with sample data.
+- On Windows they come from the performance counters, on Linux from the driver of an NVIDIA or AMD
+  card (see [Linux](#linux)). Where neither is available there is no jellyfish. Macs, and Intel
+  graphics on Linux, are not read yet; there `--demo` shows the jellyfish with sample data.
 - Integrated GPUs include dedicated and shared memory. Discrete GPUs show dedicated VRAM.
 - Each program and the whole card report their busiest engine, so the percentages need not add up.
 - With multiple GPUs, the aquarium follows the hardware adapter with the most dedicated memory.
@@ -266,6 +267,7 @@ expected to behave; reports from real desktops are welcome.
 | **Tray icon** | A StatusNotifierItem, shown by KDE Plasma, Xfce, Cinnamon, MATE, LXQt, Budgie, Waybar, and by GNOME with the AppIndicator extension (Ubuntu has it out of the box). Where there is no tray, the wallpaper takes the keyboard instead: click the desktop, then press <kbd>W</kbd> for a window or <kbd>Q</kbd> to quit. |
 | **Mouse as a wallpaper** | Clicks and hovering work wherever the pointer reaches the aquarium. Under GNOME's desktop icons on Wayland it does not: the icon layer takes the pointer. |
 | **Programs and connections** | Read from `/proc`. Connections are shown for your own programs; attributing those of other users' services needs root, as it does for `ss -p`. |
+| **GPU jellyfish** | NVIDIA cards are read through NVML, the library that comes with NVIDIA's driver (`nvidia-smi` uses it too), AMD cards through the files of the `amdgpu` driver. On an NVIDIA card a program's share is the average of the last six seconds, because the driver names only the programs it catches at that moment. On an AMD card only your own programs can be read. A card that has switched itself off is not woken up to be read. Intel graphics are not read yet. This was written without a Linux desktop with such a card at hand; reports are welcome. |
 | **Frame pacing** | The 30 FPS wallpaper is paced by a timer, not locked to the display refresh. The drop to 2 FPS when windows cover the screen only sees X11 windows. |
 | **Graphics** | Vulkan. Without a graphics driver for it (virtual machines, WSL) it falls back to software rendering, at about two frames per second. WSL reaches the graphics card through Mesa's Direct3D 12 driver (`dzn`), which Ubuntu's Mesa is built without. With that driver built from source, set `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1`: drivers that have not passed the Vulkan conformance tests stay hidden otherwise. |
 
@@ -338,16 +340,16 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 20,600 lines (3,300 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
+| **Language** | Rust, about 21,400 lines (4,200 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
-| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), `/proc` on Linux (processes, memory from `statm`, the kernel's TCP table), the GPU performance counters (Windows), the byte counters of the network adapters (`GetIfTable2` on Windows, `sysinfo` elsewhere), an embedded binary-search table for countries |
+| **System data** | [`sysinfo`](https://crates.io/crates/sysinfo) (processes on Windows; host CPU and RAM totals), native private working set (Windows) / `proc_pid_rusage` process metrics (macOS), OS TCP table (`GetExtendedTcpTable` / `libproc`), `/proc` on Linux (processes, memory from `statm`, the kernel's TCP table), the GPU performance counters (Windows), NVML and the `amdgpu` driver's files (Linux), the byte counters of the network adapters (`GetIfTable2` on Windows, `sysinfo` elsewhere), an embedded binary-search table for countries |
 | **OS integration** | [`windows-sys`](https://crates.io/crates/windows-sys) and [`windows`](https://crates.io/crates/windows) on Windows; Cocoa, CoreGraphics, CoreVideo (`CVDisplayLink`), and `libproc` on macOS; [`x11rb`](https://crates.io/crates/x11rb) for the desktop layer and a small hand-written D-Bus client for the tray icon on Linux |
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 80 unit tests on Windows and 108 on Linux, from fish behaviour to the tray menu |
+| **Tests** | 81 unit tests on Windows and 123 on Linux, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 
@@ -391,7 +393,7 @@ src/
 ├── lang.rs          the eight interface languages and their translation table
 └── sys/             processes, connections, countries, GPU load, network speeds,
     │                settings, tray icon, wallpaper layer, screens, refresh-locked timing
-    └── linux/       the Linux layer: /proc, the X11 desktop layer, the D-Bus tray icon
+    └── linux/       the Linux layer: /proc, GPU load, the X11 desktop layer, the D-Bus tray icon
 tools/make_media.py  renders the pictures and clips on this page
 tools/release.ps1    builds the Windows exe for publishing, without local paths in it
 tools/bundle_macos.sh builds and signs PC Aquarium.app for macOS without local paths in it
