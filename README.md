@@ -340,7 +340,7 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 21,400 lines (4,200 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
+| **Language** | Rust, about 21,500 lines (4,200 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
@@ -349,7 +349,7 @@ starts. The only data it carries is the IP-to-country table.
 | **Text and UI** | [`fontdue`](https://crates.io/crates/fontdue) glyphs in a small custom immediate-mode painter |
 | **Flags** | 74 flags drawn with a few lines of code each; other countries get a two-letter badge |
 | **Languages** | One translation table for eight languages; a test fails if any text is missing in any of them |
-| **Tests** | 81 unit tests on Windows and 123 on Linux, from fish behaviour to the tray menu |
+| **Tests** | 83 unit tests on Windows and 125 on Linux, from fish behaviour to the tray menu |
 
 Deciding who becomes which fish is a `match` (from `src/sim/mod.rs`, comments translated):
 

@@ -169,6 +169,40 @@ fn load_bold() -> Option<fontdue::Font> {
     load_font(&BOLD_FONTS)
 }
 
+/// Yazı tipinde bulunmayan yukarı ve aşağı ok: (ölçüler, kapsama resmi). Noto Sans ve Ubuntu gibi
+/// yazı tiplerinde bu iki işaret yoktur; yazı tipi yerlerine boş kutu verir. Çizilen ok taban
+/// çizgisine oturur ve aşağı yukarı rakamların boyundadır.
+fn drawn_arrow(ch: char, px: u32, bold: bool) -> Option<(fontdue::Metrics, Vec<u8>)> {
+    let down = match ch {
+        '↑' => false,
+        '↓' => true,
+        _ => return None,
+    };
+    let em = px as f32;
+    let stroke = (em * if bold { 0.14 } else { 0.09 }).round().max(1.0);
+    let height = (em * 0.76).round() as usize;
+    // Gövde piksellere tam otursun diye genişlik, çizginin kalınlığı tekse tek, çiftse çifttir.
+    let mut width = (em * 0.58).round() as usize;
+    width += (width + stroke as usize) % 2;
+    // Kollar gövdeden incedir; yoksa küçük boylarda okun başı gövdeyi yutar.
+    let (half, arm) = (stroke * 0.5, (stroke * 0.35).max(0.5));
+    let mut bitmap = Vec::with_capacity(width * height);
+    for row in 0..height {
+        // Okun ucuna uzaklık: aşağı ok, yukarı okun baş aşağı duranıdır.
+        let y = if down { height - 1 - row } else { row } as f32 + 0.5;
+        for col in 0..width {
+            let x = (col as f32 + 0.5 - width as f32 * 0.5).abs();
+            let stem = half - x;
+            // Uçtan iki yana 45 derece inen kollar.
+            let arms = arm - (y - x - arm * std::f32::consts::SQRT_2).abs() * std::f32::consts::FRAC_1_SQRT_2;
+            bitmap.push(((stem.max(arms) + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+    let side = (em * 0.06).round().max(1.0);
+    let metrics = fontdue::Metrics { xmin: side as i32, width, height, advance_width: width as f32 + side * 2.0, ..Default::default() };
+    Some((metrics, bitmap))
+}
+
 /// Loads the bold font (or regular fallback) used for flag badges.
 pub fn load_badge_font() -> Option<fontdue::Font> {
     load_bold().or_else(load_regular)
@@ -302,7 +336,9 @@ impl Painter {
         if let Some(g) = self.glyphs.get(&(ch, px, bold)) {
             return Some(*g);
         }
-        let (metrics, bitmap) = self.font(bold)?.rasterize(ch, px as f32);
+        let font = self.font(bold)?;
+        let own = if font.has_glyph(ch) { None } else { drawn_arrow(ch, px, bold) };
+        let (metrics, bitmap) = own.unwrap_or_else(|| font.rasterize(ch, px as f32));
         let (w, h) = (metrics.width as u32, metrics.height as u32);
         if self.pen_x + w + 1 > GLYPH_ATLAS {
             self.pen_x = 1;
@@ -532,5 +568,53 @@ mod tests {
         assert!(painter.loading.is_none() && painter.regular.is_some());
         // Kalın yazı tipi de daha önce istendiği için onunla birlikte yüklenmiştir.
         assert!(painter.bold.is_some() || painter.no_bold);
+    }
+
+    #[test]
+    fn a_drawn_arrow_points_its_way_at_every_size() {
+        for px in 6..=60 {
+            for bold in [false, true] {
+                let (up, picture) = drawn_arrow('↑', px, bold).unwrap();
+                let (down, flipped) = drawn_arrow('↓', px, bold).unwrap();
+                assert_eq!(up, down);
+                assert_eq!(picture.len(), up.width * up.height);
+                // Taban çizgisine oturur ve kendi genişliğine sığar.
+                assert_eq!(up.ymin, 0);
+                assert!(up.xmin as f32 + up.width as f32 <= up.advance_width);
+                let rows: Vec<&[u8]> = picture.chunks(up.width).collect();
+                // Sağı solunun, aşağı ok da yukarı okun aynasıdır.
+                assert!(rows.iter().all(|row| row.iter().eq(row.iter().rev())));
+                assert!(rows.iter().rev().copied().flatten().eq(flipped.iter()));
+                // Gövde boydan boya tam renktir; kollar üst yarıda gövdeden geniştir.
+                assert!(rows.iter().all(|row| row[up.width / 2] == 255), "{px} {bold}");
+                let ink = |row: &[u8]| row.iter().map(|v| *v as u32).sum::<u32>();
+                assert!(rows[1..up.height / 2 + 1].iter().any(|row| ink(row) > ink(rows[up.height - 1])), "{px} {bold}");
+            }
+        }
+        assert!(drawn_arrow('A', 13, true).is_none());
+    }
+
+    #[test]
+    fn arrows_missing_in_the_font_are_drawn_instead_of_empty_boxes() {
+        // Okları olmayan bir yazı tipi (ilk kurulu olan). Hiçbiri yoksa denenecek bir şey de yoktur.
+        #[cfg(windows)]
+        let without = [("verdana.ttf", 0), ("wingding.ttf", 0)];
+        #[cfg(target_os = "macos")]
+        let without = [("/System/Library/Fonts/Supplemental/Verdana.ttf", 0), ("/System/Library/Fonts/Supplemental/Wingdings.ttf", 0)];
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let without = [("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0), ("/usr/share/fonts/truetype/ubuntu/Ubuntu[wdth,wght].ttf", 0)];
+        let Some(font) = load_font(&without).filter(|f| !f.has_glyph('↑') && !f.has_glyph('↓')) else { return };
+        let letter = font.metrics('A', 20.0);
+        let mut painter = Painter { regular: Some(font), bold: None, no_bold: true, available: true, ..Painter::new() };
+        for ch in ['↑', '↓'] {
+            let g = painter.glyph(ch, 20, false).unwrap();
+            let (metrics, picture) = drawn_arrow(ch, 20, false).unwrap();
+            assert_eq!((g.w as usize, g.h as usize, g.advance), (metrics.width, metrics.height, metrics.advance_width));
+            let row = |y: u32| &painter.atlas[((g.y + y) * GLYPH_ATLAS + g.x) as usize..][..g.w as usize];
+            assert!((0..g.h).flat_map(|y| row(y).iter()).eq(picture.iter()));
+        }
+        // Öteki harfler yazı tipinden gelir.
+        let g = painter.glyph('A', 20, false).unwrap();
+        assert_eq!((g.w as usize, g.h as usize), (letter.width, letter.height));
     }
 }
