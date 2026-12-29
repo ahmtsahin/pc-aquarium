@@ -139,6 +139,16 @@ The light follows your PC's clock from dawn to night. Press <kbd>T</kbd> to pick
   </tr>
 </table>
 
+### Five sceneries
+
+Besides the coral reef there are a kelp forest, a shipwreck, a sunken temple and the deep sea. Pick
+one under **Scenery** in the tray / menu bar menu, and it remembers your choice. They follow your
+clock like the reef does, except for the deep sea: it is always dark there.
+
+<p align="center">
+  <img src="media/backgrounds.jpg" width="100%" alt="Kelp forest, shipwreck, sunken temple and deep sea">
+</p>
+
 ### The tank mirrors your system
 
 - **CPU load is the current.** The harder your processor works, the stronger the water moves.
@@ -214,8 +224,6 @@ Numbers, country names and the names of system programs follow the language too.
 
 ### And the small things
 
-- Five sceneries in the tray / menu bar menu: the coral reef, a kelp forest, a shipwreck, a sunken
-  temple and the deep sea.
 - Name labels for the big fish, for every fish, or for none.
 - **Demo mode** swaps your real program list for sample data, handy for screenshots. Every image
   on this page was made that way.
@@ -344,7 +352,7 @@ starts. The only data it carries is the IP-to-country table.
 
 | | |
 |---|---|
-| **Language** | Rust, about 21,500 lines (4,200 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,040 lines of WGSL shaders |
+| **Language** | Rust, about 23,100 lines (4,200 of them the Linux layer), plus ~940 lines of Objective-C (`src/sys/macos.m`) and ~1,080 lines of WGSL shaders |
 | **Rendering** | [`wgpu`](https://wgpu.rs) on Vulkan, DirectX 12, or Metal: caustics, shadow map, 4× MSAA HDR scene, bloom, light shafts, tone mapping |
 | **Fish** | Meshes and scale textures built procedurally per species, animated in the vertex shader |
 | **Behaviour** | Schooling (boids), territory lanes, steering with turning inertia, feeding, fleeing the shark |
@@ -390,7 +398,7 @@ src/
 ├── app.rs           ties data, simulation, renderer and interface together
 ├── sim/             the aquarium: fish behaviour, schooling, food, bubbles
 ├── fish/            species, procedural meshes and textures
-├── scene/           camera, light for each hour of the day, rocks, plants and sand
+├── scene/           the five sceneries, their water and light for each hour of the day, the camera
 ├── gfx/             wgpu renderer, WGSL shaders, text and interface painter
 ├── hud.rs           panel, info cards, labels, notices
 ├── flags.rs         the flags, drawn in code
@@ -481,7 +489,7 @@ Measured on an AMD Radeon 780M (integrated graphics) at 1920×1080:
 | | |
 |---|---|
 | Window or fullscreen | 60 frames per second on a 60 Hz display |
-| Live wallpaper | 30 frames per second, 6 to 9% of one CPU core, about 440 MB of memory, most of it graphics memory |
+| Live wallpaper | 30 frames per second, 6 to 9% of one CPU core, about 460 MB of memory, most of it graphics memory |
 | Wallpaper across two screens (3840×1084) | 30 frames per second |
 | Desktop fully covered by windows | 2 frames per second |
 

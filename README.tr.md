@@ -162,6 +162,8 @@ gündüzden geceye döner.
 Arka plan, simge menüsündeki **Manzara** alt menüsünden seçilir: mercan resifi, kelp ormanı, gemi
 batığı, batık tapınak ya da derin deniz. Seçim hatırlanır. Derin deniz günün her saatinde karanlıktır.
 
+![Kelp ormanı, gemi batığı, batık tapınak ve derin deniz](media/backgrounds.jpg)
+
 ### Komut satırı
 
 | Seçenek | Ne yapar |
@@ -267,7 +269,7 @@ yetişemezse sahnenin çözünürlüğü adım adım düşer. Hedef hıza yakın
 iki dakikayı geçmez. Arayüz hep tam çözünürlükte çizilir.
 
 AMD Radeon 780M (tümleşik ekran kartı), 1920×1080: pencere ve tam ekranda saniyede 60 kare, duvar
-kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin %6-9'u ve yaklaşık 440 MB bellek, çoğu ekran
+kâğıdında 30 kare sınırı; tek işlemci çekirdeğinin %6-9'u ve yaklaşık 460 MB bellek, çoğu ekran
 kartı belleği. Masaüstü başka bir pencereyle kaplıyken çizim saniyede 2 kareye düşer (akvaryum
 iki ekrana yayılmışsa ikisi de kaplıyken).
 İki ekrana yayılmış (3840×1084) duvar kâğıdı da saniyede 30 kareyi tutar; sahne 0,82 ölçekle çizilir.

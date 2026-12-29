@@ -254,6 +254,20 @@ if "stills" in WANT:
     shot(OUT / "two-screens.jpg", (3840, 1084), ["--hour", "11", "--labels", "big", "--hud-area", "0,0,1920,1080"], warm=70)
     subprocess.run([EXE, "--icon", str(OUT / "icon.png"), "--size", "256x256"], check=True)
 
+    # The four other backgrounds in one picture, each with its name.
+    grid = Image.new("RGB", (1920, 1080))
+    for i, (key, title, warm) in enumerate([("kelp", "Kelp forest", 78), ("wreck", "Shipwreck", 62), ("temple", "Sunken temple", 78), ("deep", "Deep sea", 46)]):
+        tmp = OUT / "_place.png"
+        # The last `--scene` counts: this one replaces the reef named in BASE.
+        args = ["--scene", key, "--hour", "11", "--labels", "off", "--no-panel"]
+        subprocess.run([EXE, "--shot", str(tmp), "--size", "1920x1080", "--warm", str(warm)] + BASE + args, stderr=subprocess.DEVNULL, check=True)
+        cell = Image.open(tmp).convert("RGB").resize((960, 540), Image.LANCZOS)
+        tmp.unlink()
+        pill(ImageDraw.Draw(cell, "RGBA"), 20, 474, title, font(27), 46)
+        grid.paste(cell, ((i % 2) * 960, (i // 2) * 540))
+    grid.save(OUT / "backgrounds.jpg", quality=90, optimize=True, progressive=True)
+    print(f"backgrounds.jpg: {(OUT / 'backgrounds.jpg').stat().st_size / 1e6:.2f} MB", flush=True)
+
     # The system panel in every language, cut out of full frames and laid out in a grid.
     cells = []
     for code in ["en", "tr", "de", "fr", "es", "it", "pt", "ru"]:
