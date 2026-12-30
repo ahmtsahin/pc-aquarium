@@ -441,6 +441,11 @@ fn connect() -> Result<UnixStream, String> {
 }
 
 impl Bus {
+    /// Kimliği kabul edilmiş, iletileşmeye hazır bir soketin üstündeki bağlantı.
+    pub(super) fn over(stream: UnixStream) -> Bus {
+        Bus { stream, pending: Vec::new(), queue: VecDeque::new(), serial: 0, name: String::new() }
+    }
+
     /// Oturum veri yoluna bağlanır ve kendini tanıtır.
     pub fn session() -> Result<Bus, String> {
         let mut stream = connect()?;
@@ -461,7 +466,7 @@ impl Bus {
             return Err(crate::sys::tr("oturum veri yolu kimliği kabul etmedi", "the session bus rejected the login").to_string());
         }
         stream.write_all(b"BEGIN\r\n").map_err(io)?;
-        let mut bus = Bus { stream, pending: Vec::new(), queue: VecDeque::new(), serial: 0, name: String::new() };
+        let mut bus = Bus::over(stream);
         let hello = bus.call(BUS, BUS_PATH, BUS, "Hello", "", Vec::new())?;
         bus.name = hello.reader().string().unwrap_or("").to_string();
         Ok(bus)

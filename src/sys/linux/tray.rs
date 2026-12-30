@@ -126,34 +126,59 @@ fn build_menu(flags: u32, lang: Lang, screens: &[Screen]) -> Item {
     root
 }
 
+/// Değeri yazı olan bir özellik.
+fn write_text(w: &mut Writer, key: &str, value: &str) {
+    w.record(|w| {
+        w.string(key);
+        w.variant("s", |w| w.string(value));
+    });
+}
+
 /// Bir öğenin özellikleri: `a{sv}`.
 fn write_properties(w: &mut Writer, item: &Item) {
     w.array(8, |w| {
-        let text = |w: &mut Writer, key: &str, value: &str| {
-            w.record(|w| {
-                w.string(key);
-                w.variant("s", |w| w.string(value));
-            })
-        };
         if item.separator {
-            text(w, "type", "separator");
+            write_text(w, "type", "separator");
             return;
         }
-        if item.id != 0 {
-            // Alt çizgi, menülerde kısayol harfini işaretler: yazının içindeki çizgiler ikilenir.
-            text(w, "label", &item.label.replace('_', "__"));
-        }
         if !item.children.is_empty() {
-            text(w, "children-display", "submenu");
+            write_text(w, "children-display", "submenu");
         }
-        if let Some(on) = item.check {
-            text(w, "toggle-type", if item.radio { "radio" } else { "checkmark" });
+        if item.check.is_some() {
+            write_text(w, "toggle-type", if item.radio { "radio" } else { "checkmark" });
+        }
+        write_state(w, item);
+    });
+}
+
+/// Bir öğenin sonradan değişebilen özellikleri: yazısı ve işareti.
+fn write_state(w: &mut Writer, item: &Item) {
+    if item.id != 0 {
+        // Alt çizgi, menülerde kısayol harfini işaretler: yazının içindeki çizgiler ikilenir.
+        write_text(w, "label", &item.label.replace('_', "__"));
+    }
+    if let Some(on) = item.check {
+        w.record(|w| {
+            w.string("toggle-state");
+            w.variant("i", |w| w.i32(on as i32));
+        });
+    }
+}
+
+/// Öğelerin güncel yazısını ve işaretini, menüyü gösterenlere bildirir.
+fn announce(bus: &mut Bus, items: &[&Item]) {
+    let mut w = Writer::new();
+    w.array(8, |w| {
+        for item in items {
             w.record(|w| {
-                w.string("toggle-state");
-                w.variant("i", |w| w.i32(on as i32));
+                w.i32(item.id);
+                w.array(8, |w| write_state(w, item));
             });
         }
     });
+    // İkinci dizi, kaldırılan özelliklerdir: hiç yok.
+    w.array(8, |_| {});
+    let _ = bus.emit(MENU_PATH, MENU, "ItemsPropertiesUpdated", "a(ia{sv})a(ias)", w.buf);
 }
 
 /// Bir öğe ve (derinlik yettiğince) altındakiler: `(ia{sv}av)`. Derinlik −1 ise hepsi.
@@ -317,6 +342,14 @@ const INTROSPECT_MENU: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BU
 
 const INTROSPECT_ROOT: &str = "<node><node name=\"StatusNotifierItem\"/><node name=\"MenuBar\"/></node>";
 
+/// Bir menünün (0: en üst düzeyin) yeniden okunmasını ister.
+fn layout_updated(bus: &mut Bus, revision: u32, menu: i32) {
+    let mut w = Writer::new();
+    w.u32(revision);
+    w.i32(menu);
+    let _ = bus.emit(MENU_PATH, MENU, "LayoutUpdated", "ui", w.buf);
+}
+
 struct State {
     send: Box<dyn Fn(TrayCmd) + Send>,
     flags: Arc<AtomicU32>,
@@ -328,6 +361,9 @@ struct State {
     revision: u32,
     /// Menünün son kurulduğu durum.
     built: (u32, Lang, Vec<Screen>),
+    /// Son değişiklikten sonra alt menülerin tek tek bildirildiği tepsiler: veri yolundaki
+    /// adlarıyla (bkz. `GetLayout`).
+    offered: Vec<String>,
     /// Simgenin durumu bir kez olsun yazıldı mı?
     announced: bool,
 }
@@ -337,28 +373,48 @@ impl State {
     /// gösterenlere haber verilir ve `true` döner. Ekranlar yalnızca `screens` verilince yenilenir.
     fn refresh(&mut self, bus: &mut Bus, screens: Option<Vec<Screen>>) -> bool {
         let now = (self.flags.load(Ordering::Relaxed), lang::current(), screens.unwrap_or_else(|| self.built.2.clone()));
+        self.update(bus, now)
+    }
+
+    /// Menüyü `now` durumuna getirir; durum değiştiyse gösterenlere haber verir ve `true` döner.
+    fn update(&mut self, bus: &mut Bus, now: (u32, Lang, Vec<Screen>)) -> bool {
         if now == self.built {
             return false;
         }
-        self.menu = build_menu(now.0, now.1, &now.2);
+        let menu = build_menu(now.0, now.1, &now.2);
+        // Aşağıdaki "LayoutUpdated" tek başına yetmez: KDE Plasma ona karşılık yalnızca en üst
+        // düzeyi yeniden okur, daha önce açılmış alt menülerde eski işaretler ve yazılar kalır.
+        // Bu yüzden değişen öğeler tek tek de bildirilir.
+        let mut items = Vec::new();
+        menu.each(&mut items);
+        items.retain(|i| self.menu.find(i.id).is_some_and(|old| old.label != i.label || old.check != i.check));
+        if !items.is_empty() {
+            announce(bus, &items);
+        }
+        self.menu = menu;
         self.built = now;
         self.revision += 1;
-        let mut w = Writer::new();
-        w.u32(self.revision);
-        w.i32(0);
-        let _ = bus.emit(MENU_PATH, MENU, "LayoutUpdated", "ui", w.buf);
+        self.offered.clear();
+        layout_updated(bus, self.revision, 0);
         true
     }
 
     /// Menüden bir öğe seçildi.
-    fn clicked(&self, id: i32) {
+    fn clicked(&self, bus: &mut Bus, id: i32) {
         if let Some(cmd) = command_for(id, self.built.2.len() as u32) {
             (self.send)(cmd);
+        }
+        // KDE Plasma tıklanan öğenin işaretini kendisi çevirir. Komut yerine getirilemezse (örneğin
+        // açılış kaydı yazılamazsa) o işaret yanlış kalırdı: o anki durum hemen bildirilir, komut
+        // bir şeyi değiştirince de yenisi (bkz. `update`).
+        if let Some(item) = self.menu.find(id).filter(|i| i.check.is_some()) {
+            announce(bus, &[item]);
         }
     }
 
     /// Tepsiye kaydolur.
     fn register(&mut self, bus: &mut Bus) {
+        self.offered.clear();
         let mut w = Writer::new();
         w.string(&self.name);
         let registered = bus.call(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem", "s", w.buf).is_ok();
@@ -430,7 +486,19 @@ impl State {
                 let Some(item) = self.menu.find(parent) else { return bus.fail(m, "org.freedesktop.DBus.Error.InvalidArgs", "no such menu item") };
                 w.u32(self.revision);
                 write_node(&mut w, item, depth);
-                bus.reply(m, "u(ia{sv}av)", w.buf)
+                bus.reply(m, "u(ia{sv}av)", w.buf)?;
+                // KDE Plasma ve LXQt her seferinde tek düzey okur, bir alt menüyü ancak açılırken
+                // sorar: alt menü boşken yerleşir, dolunca ekranın dışına taşar; sonradan takılan
+                // bir ekran da açılmış listeye eklenmez. Alt menüler adlarıyla bildirilince onları
+                // açılmadan önce okurlar. Her tepsiye bir kez bildirilir; yeniden başlayan bir tepsi
+                // (Plasma bunu haber vermez) yeni bir adla gelir.
+                if parent == 0 && depth == 1 && !self.offered.contains(&m.sender) {
+                    self.offered.push(m.sender.clone());
+                    for sub in self.menu.children.iter().filter(|c| !c.children.is_empty()) {
+                        layout_updated(bus, self.revision, sub.id);
+                    }
+                }
+                Ok(())
             }
             "GetGroupProperties" => {
                 let mut wanted = Vec::new();
@@ -468,7 +536,7 @@ impl State {
                 // Önce yanıt: komut uygulamayı kapatıyorsa çağıran yanıtsız kalmasın.
                 let result = bus.reply(m, "", Vec::new());
                 if event == "clicked" {
-                    self.clicked(id);
+                    self.clicked(bus, id);
                 }
                 result
             }
@@ -489,7 +557,7 @@ impl State {
                 w.array(4, |_| {});
                 let result = bus.reply(m, "ai", w.buf);
                 for id in clicks {
-                    self.clicked(id);
+                    self.clicked(bus, id);
                 }
                 result
             }
@@ -614,7 +682,7 @@ impl Tray {
         let closer = bus.closer();
         let screens = screens::list();
         let built = (flags.load(Ordering::Relaxed), lang::current(), screens);
-        let state = State { send, flags, hosted: hosted.clone(), name, menu: build_menu(built.0, built.1, &built.2), revision: 1, built, announced: false };
+        let state = State { send, flags, hosted: hosted.clone(), name, menu: build_menu(built.0, built.1, &built.2), revision: 1, built, offered: Vec::new(), announced: false };
         let stop = quit.clone();
         let thread = std::thread::Builder::new().name("tray".into()).spawn(move || run(bus, state, stop)).ok()?;
         Some(Tray { quit, hosted, closer, thread: Some(thread) })
@@ -643,6 +711,7 @@ impl Drop for Tray {
 mod tests {
     use super::*;
     use crate::sys::linux::dbus::Reader;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn two_screens() -> [Screen; 2] {
         [Screen { x: 0, y: 0, w: 1920, h: 1080, primary: true }, Screen { x: 1920, y: 4, w: 1920, h: 1080, primary: false }]
@@ -708,10 +777,8 @@ mod tests {
         assert_eq!(menu.find(LANG_ID as i32).unwrap().check, Some(true));
     }
 
-    /// Yazılan menü ağacını, bir tepsinin okuyacağı gibi geri okur: (numara, etiket, işaret, alt öğe sayısı).
-    fn read_node(r: &mut Reader, out: &mut Vec<(i32, String, Option<i32>, usize)>) {
-        r.pad(8);
-        let id = r.i32().unwrap();
+    /// Bir öğenin özelliklerini okur: (etiket, işaret).
+    fn read_properties(r: &mut Reader) -> (String, Option<i32>) {
         let (mut label, mut state) = (String::new(), None);
         let end = r.array(8).unwrap();
         while r.at < end {
@@ -723,6 +790,14 @@ mod tests {
                 (_, kind) => assert_eq!(r.skip(kind), Some("")),
             }
         }
+        (label, state)
+    }
+
+    /// Yazılan menü ağacını, bir tepsinin okuyacağı gibi geri okur: (numara, etiket, işaret, alt öğe sayısı).
+    fn read_node(r: &mut Reader, out: &mut Vec<(i32, String, Option<i32>, usize)>) {
+        r.pad(8);
+        let id = r.i32().unwrap();
+        let (label, state) = read_properties(r);
         let at = out.len();
         out.push((id, label, state, 0));
         let end = r.array(1).unwrap();
@@ -757,6 +832,241 @@ mod tests {
         let mut nodes = Vec::new();
         read_node(&mut Reader::new(&w.buf, true), &mut nodes);
         assert_eq!(nodes.len(), 1 + menu.children.len());
+    }
+
+    /// KDE Plasma'nın tepsisi gibi davranan küçük bir tepsi (plasma-workspace 5.27,
+    /// `libdbusmenuqt/dbusmenuimporter.cpp`). Her okuyuşta tek düzey ister: bir alt menüyü ilk
+    /// açılışında okur, sonra ancak o menünün kendi numarasıyla "değişti" denirse yeniden okur ve
+    /// ilk okuyuştan sonraki ilk haberi de atlar. Tıklanan öğenin işaretini kendisi çevirir, ama
+    /// aynı listedeki ötekilerin işaretini kaldırmaz.
+    struct Plasma {
+        name: String,
+        state: State,
+        /// Simgenin veri yolu bağlantısı ve onun tepsideki ucu.
+        bus: Bus,
+        tray: Bus,
+        /// Okunmuş öğeler (yazı, işaret) ve okunmuş menülerin öğeleri.
+        items: BTreeMap<i32, (String, Option<i32>)>,
+        menus: BTreeMap<i32, Vec<i32>>,
+        deaf: BTreeSet<i32>,
+        /// Kaç kez okudu?
+        reads: usize,
+    }
+
+    impl Plasma {
+        /// `offered` doğruysa alt menüler önceden bildirilmez: tepsi onları ilk açılışta okur.
+        fn new(flags: u32, lang: Lang, screens: &[Screen], offered: bool) -> Plasma {
+            let (icon, tray) = std::os::unix::net::UnixStream::pair().unwrap();
+            let state = State {
+                send: Box::new(|_| {}),
+                flags: Arc::new(AtomicU32::new(flags)),
+                hosted: Arc::new(AtomicBool::new(true)),
+                name: String::new(),
+                menu: build_menu(flags, lang, screens),
+                revision: 1,
+                built: (flags, lang, screens.to_vec()),
+                offered: if offered { vec![":1.7".into()] } else { Vec::new() },
+                announced: true,
+            };
+            let mut p = Plasma { name: ":1.7".into(), state, bus: Bus::over(icon), tray: Bus::over(tray), items: BTreeMap::new(), menus: BTreeMap::new(), deaf: BTreeSet::new(), reads: 0 };
+            p.read(0);
+            p
+        }
+
+        /// Menünün bir yöntemini çağırır ve yanıtını döndürür.
+        fn call(&mut self, member: &str, body: Writer) -> Message {
+            let m = Message { kind: dbus::CALL, serial: 1, path: MENU_PATH.into(), interface: MENU.into(), member: member.into(), sender: self.name.clone(), body: body.buf, little: true, ..Message::default() };
+            self.state.handle(&mut self.bus, &m).unwrap();
+            self.listen().expect(member)
+        }
+
+        /// Simgenin o ana dek gönderdiği her şeyi okur: sinyallere uyar, yanıtı döndürür.
+        fn listen(&mut self) -> Option<Message> {
+            self.bus.emit("/", "test", "End", "", Vec::new()).unwrap();
+            let (mut reply, mut changed) = (None, BTreeSet::new());
+            loop {
+                let m = self.tray.next(Duration::from_secs(5)).unwrap().expect("beklenen ileti gelmedi");
+                let mut r = m.reader();
+                match m.member.as_str() {
+                    "End" => break,
+                    "LayoutUpdated" => {
+                        assert_eq!((m.signature.as_str(), r.skip("u")), ("ui", Some("")));
+                        let menu = r.i32().unwrap();
+                        if !self.deaf.remove(&menu) {
+                            changed.insert(menu);
+                        }
+                    }
+                    "ItemsPropertiesUpdated" => {
+                        assert_eq!(m.signature, "a(ia{sv})a(ias)");
+                        let end = r.array(8).unwrap();
+                        while r.at < end {
+                            r.pad(8);
+                            let id = r.i32().unwrap();
+                            let (label, mark) = read_properties(&mut r);
+                            // Henüz okunmamış bir menünün öğeleri tanınmaz ve atlanır.
+                            if let Some(item) = self.items.get_mut(&id) {
+                                *item = (label, mark);
+                            }
+                        }
+                        assert_eq!((r.skip("a(ias)"), r.at), (Some(""), m.body.len()));
+                    }
+                    _ => reply = Some(m),
+                }
+            }
+            for menu in changed {
+                self.read(menu);
+            }
+            reply
+        }
+
+        /// Bir menünün kendi öğelerini okur; alt menülerin içi gelmez.
+        fn read(&mut self, menu: i32) {
+            self.reads += 1;
+            let mut w = Writer::new();
+            w.i32(menu);
+            w.i32(1);
+            w.array(4, |_| {});
+            let reply = self.call("GetLayout", w);
+            let mut r = reply.reader();
+            r.u32();
+            let mut nodes = Vec::new();
+            read_node(&mut r, &mut nodes);
+            let ids: Vec<i32> = nodes[1..].iter().map(|n| n.0).collect();
+            // Listeden çıkan öğeler, alt menülerinin öğeleriyle birlikte silinir.
+            for gone in self.menus.insert(menu, ids.clone()).unwrap_or_default() {
+                if !ids.contains(&gone) {
+                    self.items.remove(&gone);
+                    for child in self.menus.remove(&gone).unwrap_or_default() {
+                        self.items.remove(&child);
+                    }
+                }
+            }
+            for (id, label, mark, _) in nodes.drain(1..) {
+                self.items.insert(id, (label, mark));
+            }
+        }
+
+        /// En üst düzeydeki bir alt menüyü adıyla açar ve görünen öğeleri döndürür: (yazı, işaretli mi).
+        fn open(&mut self, title: &str) -> Vec<(String, bool)> {
+            let menu = *self.menus[&0].iter().find(|id| self.items[id].0 == title).expect(title);
+            if !self.menus.contains_key(&menu) {
+                self.read(menu);
+                self.deaf.insert(menu);
+            }
+            self.menus[&menu].iter().map(|id| (self.items[id].0.clone(), self.items[id].1 == Some(1))).collect()
+        }
+
+        /// Bir alt menüde işaretli görünen öğeler.
+        fn marked(&mut self, title: &str) -> Vec<String> {
+            self.open(title).into_iter().filter(|i| i.1).map(|i| i.0).collect()
+        }
+
+        /// Uygulama yeni bir duruma geçer.
+        fn app_is_now(&mut self, flags: u32, lang: Lang, screens: &[Screen]) {
+            self.state.update(&mut self.bus, (flags, lang, screens.to_vec()));
+            self.listen();
+        }
+
+        /// Bir öğeye tıklar: tepsi işareti hemen çevirir, uygulama ise komutu sonra yerine getirir.
+        fn click(&mut self, id: i32) {
+            let radio = self.state.menu.find(id).unwrap().radio;
+            if let Some(mark) = &mut self.items.get_mut(&id).unwrap().1 {
+                *mark = if radio { 1 } else { 1 - *mark };
+            }
+            let mut w = Writer::new();
+            w.i32(id);
+            w.string("clicked");
+            w.variant("s", |w| w.string(""));
+            w.u32(0);
+            self.call("Event", w);
+        }
+    }
+
+    #[test]
+    fn plasma_marks_only_the_chosen_option() {
+        let screens = two_screens();
+        for offered in [false, true] {
+            let mut tray = Plasma::new(0, Lang::En, &screens, offered);
+            // Manzaralar (#19): önceden seçilenler de işaretli kalıyordu.
+            assert_eq!(tray.marked("Scenery"), ["Coral reef"]);
+            for (n, name) in [(1, "Kelp forest"), (2, "Shipwreck"), (3, "Sunken temple"), (4, "Deep sea"), (0, "Coral reef")] {
+                tray.click((SCENE_ID + n) as i32);
+                tray.app_is_now(n << F_SCENE_SHIFT, Lang::En, &screens);
+                assert_eq!(tray.marked("Scenery"), [name]);
+            }
+            // Ekranlar.
+            assert_eq!(tray.marked("Screen"), ["Main screen (1920×1080)"]);
+            for (n, code, name) in [(2, 2, "Screen 2, right (1920×1080)"), (3, 255, "All screens (one wide aquarium)"), (1, 1, "Main screen (1920×1080)")] {
+                tray.click((SCREEN_ID + n) as i32);
+                tray.app_is_now(code << F_SCREEN_SHIFT, Lang::En, &screens);
+                assert_eq!(tray.marked("Screen"), [name]);
+            }
+        }
+    }
+
+    #[test]
+    fn plasma_shows_opened_submenus_in_the_new_language() {
+        let screens = two_screens();
+        for offered in [false, true] {
+            let mut tray = Plasma::new(0, Lang::En, &screens, offered);
+            let mut title = "Language".to_string();
+            for before in ["Scenery", "Screen", "Language"] {
+                tray.open(before);
+            }
+            for lang in lang::ALL.into_iter().rev() {
+                let t = |m: Msg| lang::in_lang(m, lang);
+                let code = lang.index() as u32 + 1;
+                tray.open(&title);
+                tray.click((LANG_ID + code) as i32);
+                tray.app_is_now(code << F_LANG_SHIFT, lang, &screens);
+                title = if lang == Lang::En { "Language".into() } else { format!("{} / Language", t(Msg::MenuLanguage)) };
+                assert_eq!(tray.marked(&title), [lang.native_name()]);
+                assert_eq!(tray.open(&title)[0].0, t(Msg::MenuLanguageAuto));
+                assert_eq!(tray.open(t(Msg::MenuScene)).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ALL_PLACES.map(|p| t(p.title())));
+                assert_eq!(tray.open(t(Msg::MenuScreen))[2].0, t(Msg::MenuAllScreens));
+            }
+        }
+    }
+
+    #[test]
+    fn plasma_knows_the_submenus_before_they_are_opened() {
+        let all = 255 << F_SCREEN_SHIFT;
+        let mut tray = Plasma::new(all, Lang::En, &two_screens(), false);
+        assert_eq!(tray.menus.keys().copied().collect::<Vec<_>>(), [0, SCREEN_MENU, LANG_MENU, SCENE_MENU]);
+        // Yeniden okuyan bir tepsiye alt menüler yeniden bildirilmez: okumalar birbirini doğurmaz.
+        let reads = tray.reads;
+        tray.read(0);
+        assert_eq!(tray.reads, reads + 1);
+        // Sonradan takılan ekran, daha önce açılmış listeye de eklenir.
+        assert_eq!(tray.open("Screen").len(), 3);
+        let [main, right] = two_screens();
+        let three = [main, right, Screen { x: 3840, y: 0, w: 1280, h: 1024, primary: false }];
+        tray.app_is_now(all, Lang::En, &three);
+        assert_eq!(tray.open("Screen").into_iter().map(|i| i.0).collect::<Vec<_>>(), ["Main screen (1920×1080)", "Screen 2, right (1920×1080)", "Screen 3, right (1280×1024)", "All screens (one wide aquarium)"]);
+        assert_eq!(tray.marked("Screen"), ["All screens (one wide aquarium)"]);
+        tray.app_is_now(all, Lang::En, &two_screens());
+        assert_eq!(tray.open("Screen").len(), 3);
+        // Tek ekran kalınca alt menü de kalkar.
+        tray.app_is_now(all, Lang::En, &two_screens()[..1]);
+        assert!(!tray.menus[&0].contains(&SCREEN_MENU));
+        // Plasma'nın kabuğu yeniden başladı: her şeyi baştan, yeni bir adla okur.
+        tray.name = ":1.8".into();
+        (tray.items, tray.menus) = Default::default();
+        tray.read(0);
+        assert_eq!(tray.menus.keys().copied().collect::<Vec<_>>(), [0, LANG_MENU, SCENE_MENU]);
+    }
+
+    #[test]
+    fn a_click_that_changed_nothing_leaves_no_mark_behind() {
+        let mut tray = Plasma::new(F_PANEL, Lang::En, &two_screens(), false);
+        // Açılış kaydı yazılamadı: durum eskisi gibi, işaret de öyle görünmeli.
+        tray.click(8);
+        tray.app_is_now(F_PANEL, Lang::En, &two_screens());
+        assert_eq!(tray.items[&8].1, Some(0));
+        // Yerine getirilen bir komutta işaret değişir.
+        tray.click(4);
+        tray.app_is_now(0, Lang::En, &two_screens());
+        assert_eq!(tray.items[&4].1, Some(0));
     }
 
     #[test]
