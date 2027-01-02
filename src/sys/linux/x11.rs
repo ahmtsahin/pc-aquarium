@@ -36,6 +36,9 @@ x11rb::atom_manager! {
         _NET_CLIENT_LIST_STACKING,
         _NET_ACTIVE_WINDOW,
         _NET_FRAME_EXTENTS,
+        _GTK_FRAME_EXTENTS,
+        _NET_WM_STRUT_PARTIAL,
+        _NET_WM_STRUT,
         _NET_SUPPORTING_WM_CHECK,
         _NET_SUPPORTED,
         _NET_WM_NAME,
@@ -252,10 +255,10 @@ pub fn tend_desktop_window(win: Window, rect: Rect, below: bool, managed: bool) 
     let _ = s.conn.flush();
 }
 
-/// Ekranı kaplıyor olabilecek pencerelerin dikdörtgenleri (sol, üst, sağ, alt): tam ekran ya da
-/// büyütülmüş pencereler ve öndeki pencere. Simge durumundakiler, başka çalışma alanındakiler,
-/// paneller ve masaüstü pencereleri sayılmaz.
-pub fn covering_windows(own: Window) -> Vec<(i32, i32, i32, i32)> {
+/// Ekranı kaplıyor olabilecek pencereler: tam ekran ya da büyütülmüş olanlar ve öndeki pencere.
+/// Her birinin yeri (sol, üst, sağ, alt) ve tam ekran ya da büyütülmüş olup olmadığı verilir. Simge
+/// durumundakiler, başka çalışma alanındakiler, paneller ve masaüstü pencereleri sayılmaz.
+pub fn covering_windows(own: Window) -> Vec<((i32, i32, i32, i32), bool)> {
     let Some(s) = session() else { return Vec::new() };
     let a = &s.atoms;
     let current = s.values(s.root, a._NET_CURRENT_DESKTOP).first().copied();
@@ -281,12 +284,41 @@ pub fn covering_windows(own: Window) -> Vec<(i32, i32, i32, i32)> {
             }
         }
         let Some((x, y, w, h)) = s.rect(win) else { continue };
-        // Çerçevenin kalınlıkları: sol, sağ, üst, alt.
-        let frame = s.values(win, a._NET_FRAME_EXTENTS);
-        let edge = |i: usize| frame.get(i).copied().unwrap_or(0).min(512) as i32;
-        out.push((x - edge(0), y - edge(2), x + w + edge(1), y + h + edge(3)));
+        // Çerçevenin kalınlıkları: sol, sağ, üst, alt. Çerçevesini kendi çizen programların
+        // (Chrome, GTK) penceresinde gölgeye ayrılmış, görünmeyen bir pay da vardır: o çıkarılır.
+        let (frame, shadow) = (s.values(win, a._NET_FRAME_EXTENTS), s.values(win, a._GTK_FRAME_EXTENTS));
+        let thick = |sides: &[u32], i: usize| sides.get(i).copied().unwrap_or(0).min(512) as i32;
+        let edge = |i: usize| thick(&frame, i) - thick(&shadow, i);
+        out.push(((x - edge(0), y - edge(2), x + w + edge(1), y + h + edge(3)), filling));
     }
     out
+}
+
+/// Bir ekranın panellerden kalan yeri (sol, üst, sağ, alt). Paneller ayırttıkları yeri kendi
+/// pencerelerinde bildirir; kendini gizleyen panel yer ayırtmaz.
+pub fn free_area(screen: Rect) -> (i32, i32, i32, i32) {
+    let mut free = (screen.0, screen.1, screen.0 + screen.2, screen.1 + screen.3);
+    let Some(s) = session() else { return free };
+    let Some((_, _, width, height)) = s.rect(s.root) else { return free };
+    for win in s.values(s.root, s.atoms._NET_CLIENT_LIST_STACKING) {
+        let mut strut = s.values(win, s.atoms._NET_WM_STRUT_PARTIAL);
+        if strut.len() < 4 {
+            strut = s.values(win, s.atoms._NET_WM_STRUT);
+        }
+        let Some(&[left, right, top, bottom]) = strut.get(..4) else { continue };
+        // Panel yalnızca üstünde durduğu ekranda yer kaplar.
+        if left | right | top | bottom != 0 && s.rect(win).is_some_and(|at| overlap(at, screen)) {
+            free = reserve(free, [left, right, top, bottom].map(|v| v.min(65535) as i32), (width, height));
+        }
+    }
+    free
+}
+
+/// Bir panelin ayırttığı yeri boş yerden çıkarır. Ölçüler (sol, sağ, üst, alt) ekranın değil, bütün
+/// ekranları içine alan kök pencerenin kenarlarından başlar.
+fn reserve(free: (i32, i32, i32, i32), strut: [i32; 4], root: (i32, i32)) -> (i32, i32, i32, i32) {
+    let [left, right, top, bottom] = strut;
+    (free.0.max(left), free.1.max(top), free.2.min(root.0 - right), free.3.min(root.1 - bottom))
 }
 
 /// Pencere yöneticisi ekranı şu an kendisi mi birleştiriyor (compositing)? Birleştirirken bütün üst
@@ -497,6 +529,18 @@ mod tests {
         let row = [0, 0, 0, 0, 120, 0, 0, 0, 255, 0, 0, 0];
         assert_eq!(clear_pixels(&row, false), 1);
         assert_eq!(clear_pixels(&[], true), 0);
+    }
+
+    #[test]
+    fn panels_take_their_place_from_the_free_area() {
+        let (one, root) = ((0, 0, 1920, 1080), (1920, 1080));
+        assert_eq!(reserve(one, [0, 0, 38, 0], root), (0, 38, 1920, 1080));
+        assert_eq!(reserve(reserve(one, [0, 0, 38, 0], root), [64, 0, 0, 44], root), (64, 38, 1920, 1036));
+        assert_eq!(reserve(one, [0, 0, 0, 0], root), one);
+        // Sağda daha yüksek bir ekran: soldakinin alt paneli, ölçüsünü kökün alt kenarından verir.
+        assert_eq!(reserve(one, [0, 0, 0, 360 + 44], (4480, 1440)), (0, 0, 1920, 1036));
+        // Sağdaki ekranın sol kenarındaki panel.
+        assert_eq!(reserve((1920, 0, 4480, 1440), [1920 + 64, 0, 0, 0], (4480, 1440)), (1984, 0, 4480, 1440));
     }
 
     #[test]

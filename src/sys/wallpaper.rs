@@ -34,10 +34,11 @@ use std::ptr::{null, null_mut};
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MonitorFromPoint, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW,
 };
 #[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -584,11 +585,33 @@ pub fn startle_button_down() -> bool {
 }
 
 /// Bir pencere (sol, üst, sağ, alt) bir ekranı (x, y, genişlik, yükseklik) neredeyse tümüyle kaplıyor mu?
+/// Büyütülmüş pencerelerin açıkta bıraktığı yer panelindir; ötekiler için ayrıca `fills` gerekir.
 #[cfg(any(windows, target_os = "linux", test))]
 fn covers(win: (i32, i32, i32, i32), screen: (i32, i32, i32, i32)) -> bool {
     let w = (win.2.min(screen.0 + screen.2) - win.0.max(screen.0)).max(0) as f32;
     let h = (win.3.min(screen.1 + screen.3) - win.1.max(screen.1)).max(0) as f32;
     screen.2 > 0 && screen.3 > 0 && w * h >= 0.9 * screen.2 as f32 * screen.3 as f32
+}
+
+/// Bir pencere, ekranın panellerden kalan yerini (sol, üst, sağ, alt) dolduruyor mu? Büyütülmemiş
+/// bir pencerenin kenarında kalan şeritte akvaryum görünür: orada saniyede 2 kare takılma olurdu.
+#[cfg(any(windows, target_os = "linux", test))]
+fn fills(win: (i32, i32, i32, i32), free: (i32, i32, i32, i32)) -> bool {
+    // Yuvarlamadan kalan birkaç piksel göze çarpmaz.
+    const SLACK: i32 = 4;
+    win.0 <= free.0 + SLACK && win.1 <= free.1 + SLACK && win.2 >= free.2 - SLACK && win.3 >= free.3 - SLACK
+}
+
+/// Bir ekranın görev çubuğundan kalan yeri (sol, üst, sağ, alt).
+#[cfg(windows)]
+unsafe fn free_area(screen: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let middle = POINT { x: screen.0 + screen.2 / 2, y: screen.1 + screen.3 / 2 };
+    if GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+        return (screen.0, screen.1, screen.0 + screen.2, screen.1 + screen.3);
+    }
+    (info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom)
 }
 
 #[cfg(windows)]
@@ -627,8 +650,16 @@ unsafe extern "system" fn enum_cover(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if GetWindowRect(hwnd, &mut r) == 0 {
         return 1;
     }
+    // Büyütülmemiş pencerenin çevresinde, boyutunu değiştirmeye yarayan görünmez bir pay vardır:
+    // görünen kenarlarını DWM bilir.
+    let filling = IsZoomed(hwnd) != 0;
+    let mut seen = r;
+    if !filling && DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut seen as *mut RECT as *mut c_void, std::mem::size_of::<RECT>() as u32) >= 0 {
+        r = seen;
+    }
+    let win = (r.left, r.top, r.right, r.bottom);
     for (i, screen) in search.screens.iter().enumerate() {
-        if covers((r.left, r.top, r.right, r.bottom), *screen) {
+        if covers(win, *screen) && (filling || fills(win, free_area(*screen))) {
             search.covered[i] = true;
         }
     }
@@ -659,8 +690,9 @@ pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool
 /// XWayland üstünden çalışan pencereler görünür; ötekiler için ekranın kaplı olduğu anlaşılamaz.
 #[cfg(target_os = "linux")]
 pub fn covered_screens(own: isize, screens: &[(i32, i32, i32, i32)]) -> Vec<bool> {
-    let windows = super::linux::x11::covering_windows(own as u32);
-    screens.iter().map(|s| windows.iter().any(|w| covers(*w, *s))).collect()
+    use super::linux::x11;
+    let windows = x11::covering_windows(own as u32);
+    screens.iter().map(|s| windows.iter().any(|(w, filling)| covers(*w, *s) && (*filling || fills(*w, x11::free_area(*s))))).collect()
 }
 
 /// Akvaryumun göründüğü ekranların hepsi kaplıysa masaüstü görünmüyordur. Akvaryum iki ekrana
@@ -796,6 +828,19 @@ mod tests {
         // İki ekrana yayılmış dev pencere ikisini de kaplar.
         assert!(covers((0, 0, 3840, 1084), screen) && covers((0, 0, 3840, 1084), (0, 0, 1920, 1080)));
         assert!(!covers((0, 0, 100, 100), (0, 0, 0, 0)));
+    }
+
+    #[test]
+    fn a_window_that_leaves_a_strip_open_does_not_hide_the_aquarium() {
+        // Üstte 38 piksellik panel, solda 112 piksel açık: ekranın %90,9'u kaplı ama şerit görünüyor.
+        let (screen, free) = ((0, 0, 1920, 1080), (0, 38, 1920, 1080));
+        let browser = (112, 38, 1920, 1080);
+        assert!(covers(browser, screen) && !fills(browser, free));
+        // Panelden kalan yerin tamamı, kenarlıksız tam ekran, yuvarlamadan kalan piksel.
+        assert!(fills((0, 38, 1920, 1080), free) && fills((0, 0, 1920, 1080), free));
+        assert!(fills((1, 39, 1918, 1079), free));
+        // Panel yokken üstte kalan şerit de görünür.
+        assert!(!fills((0, 38, 1920, 1080), (0, 0, 1920, 1080)));
     }
 
     #[cfg(target_os = "linux")]
