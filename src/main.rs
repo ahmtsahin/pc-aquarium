@@ -2106,6 +2106,10 @@ impl App {
     /// Ekran kartı aygıtı kaybolunca (sürücü sıfırlanması ya da güncellemesi) her şeyi yeniden
     /// kurmak yerine uygulama aynı kipte yeniden başlatılır. Art arda olursa vazgeçilir.
     fn relaunch(&mut self, el: &ActiveEventLoop) {
+        // Çıkış istendikten sonra bir kare daha gelebilir: ikinci bir kopya açılmasın.
+        if el.exiting() {
+            return;
+        }
         let previous: u32 = std::env::var("PC_AQUARIUM_RELAUNCH").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let count = if self.started.elapsed() > Duration::from_secs(60) { 1 } else { previous + 1 };
         if count > 3 {
