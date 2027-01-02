@@ -602,16 +602,23 @@ fn fills(win: (i32, i32, i32, i32), free: (i32, i32, i32, i32)) -> bool {
     win.0 <= free.0 + SLACK && win.1 <= free.1 + SLACK && win.2 >= free.2 - SLACK && win.3 >= free.3 - SLACK
 }
 
-/// Bir ekranın görev çubuğundan kalan yeri (sol, üst, sağ, alt).
+/// Bir ekranın (x, y, genişlik, yükseklik) görev çubuğundan ve panellerden kalan yeri (sol, üst, sağ, alt).
 #[cfg(windows)]
-unsafe fn free_area(screen: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    let mut info: MONITORINFO = std::mem::zeroed();
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+pub fn free_area(screen: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     let middle = POINT { x: screen.0 + screen.2 / 2, y: screen.1 + screen.3 / 2 };
-    if GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
-        return (screen.0, screen.1, screen.0 + screen.2, screen.1 + screen.3);
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return (screen.0, screen.1, screen.0 + screen.2, screen.1 + screen.3);
+        }
+        (info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom)
     }
-    (info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom)
+}
+
+#[cfg(target_os = "linux")]
+pub fn free_area(screen: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    super::linux::x11::free_area(screen)
 }
 
 #[cfg(windows)]

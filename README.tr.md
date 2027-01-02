@@ -69,7 +69,8 @@ görünür. **Sol tık** yem atar, **sağ tık** yakındaki balıkları ürküt�
 Sağ üstteki panel işlemciyi, belleği, Windows ve Linux'ta ekran kartının yükünü ve belleğini, bir de
 ağ hızını gösterir: ↓ indirme, ↑ yükleme. Aynı trafiği iki kez saymamak için Windows ve Linux'ta
 yalnızca fiziksel bağdaştırıcılar hesaba katılır. macOS'ta Wi-Fi ve Ethernet için `en0` gibi
-numaralı `en` arayüzleri sayılır.
+numaralı `en` arayüzleri sayılır. Paneli fareyle tutup istediğin yere taşıyabilirsin; yeri hatırlanır.
+Duvar kâğıdı modunda paneli sürüklerken masaüstü kendi seçim dikdörtgenini de çizer.
 
 Ekran kartını bir **denizanası** temsil eder: Windows'ta performans sayaçları varsa, Linux'ta NVIDIA
 ve AMD kartlarında (bkz. [Linux](#linux)). Yük arttıkça daha sık kasılır, ekran kartı belleği

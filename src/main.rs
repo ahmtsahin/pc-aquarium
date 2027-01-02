@@ -72,7 +72,7 @@ use winit::platform::windows::WindowAttributesExtWindows;
 #[cfg(target_os = "linux")]
 use winit::platform::x11::{ActiveEventLoopExtX11, EventLoopBuilderExtX11, WindowAttributesExtX11, WindowType};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{Fullscreen, Icon, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Icon, Window, WindowId};
 
 #[cfg(windows)]
 const USAGE_TR: &str = "PC Aquarium — bilgisayarının akvaryumu
@@ -323,6 +323,8 @@ struct Cli {
     saved_screen: Choice,
     /// Tanılama: tek karede yazıların yerleşeceği alan (x, y, genişlik, yükseklik).
     hud_area: Option<(i32, i32, i32, i32)>,
+    /// Tanılama: bilgi panelinin yeri (bkz. `hud::HOME`); verilmezse kaydedilen.
+    panel_at: Option<(f32, f32)>,
     /// Tanılama: bu kadar saniyede bir sıradaki ekran seçimine geç (ayar dosyasına yazmadan).
     cycle_screens: Option<f32>,
     /// Tanıtım: bu senaryoyu kare kare çizip ham olarak standart çıktıya yaz.
@@ -360,7 +362,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
     }
     let mut cli = Cli {
         mode: Mode::Window,
-        opts: Options { demo: false, hour: None, tod: saved.tod, place: saved.place, labels: saved.labels, panel: saved.panel, help: true, scale: None, ui_scale: None, seed: 20261208 },
+        opts: Options { demo: false, hour: None, tod: saved.tod, place: saved.place, labels: saved.labels, panel: saved.panel, panel_at: saved.panel_at, help: true, scale: None, ui_scale: None, seed: 20261208 },
         shot: None,
         gallery: None,
         focus: None,
@@ -379,6 +381,7 @@ fn parse_args() -> Result<Option<Cli>, String> {
         screen: None,
         saved_screen: saved.screen,
         hud_area: None,
+        panel_at: None,
         cycle_screens: None,
         reel: None,
         seconds: 8.0,
@@ -454,6 +457,10 @@ fn parse_args() -> Result<Option<Cli>, String> {
                 let n = cli.size.0.clamp(16, 1024);
                 gfx::renderer::save_png(std::path::Path::new(&out), n, n, &sys::icon_rgba(n))?;
                 return Ok(None);
+            }
+            "--panel-at" => {
+                let v = value("--panel-at")?;
+                cli.panel_at = Some(sys::settings::parse_place(&v).ok_or_else(|| text2!("--panel-at: 0 ile 1 arasında iki sayı (0.5,1 gibi) bekleniyordu, '{}' geldi", "--panel-at: expected two numbers from 0 to 1 like 0.5,1, got '{}'", v))?);
             }
             "--hud-area" => {
                 let v = value("--hud-area")?;
@@ -579,6 +586,10 @@ fn parse_args() -> Result<Option<Cli>, String> {
             other => return Err(text2!("Bilinmeyen seçenek: {}\n\n{}", "Unknown option: {}\n\n{}", other, usage())),
         }
         i += 1;
+    }
+    // Tanıtım görüntülerinde panel, kullanıcının onu taşıdığı yerde değil, her zamanki yerinde durur.
+    if cli.panel_at.is_some() || cli.shot.is_some() || cli.reel.is_some() {
+        cli.opts.panel_at = cli.panel_at.unwrap_or(hud::HOME);
     }
     Ok(Some(cli))
 }
@@ -1199,6 +1210,21 @@ impl Tap {
     }
 }
 
+/// Duvar kâğıdında, masaüstünün kendi panellerinden (görev çubuğu) kalan yer: pencere içi piksel,
+/// [sol, üst, sağ, alt]. `rect` pencerenin ekrandaki yeri, `hud` yazıların durduğu ekranın pencere
+/// içindeki yeridir. macOS'ta bu yer okunmaz.
+#[cfg(not(target_os = "macos"))]
+fn desktop_room(rect: (i32, i32, i32, i32), hud: Option<(i32, i32, i32, i32)>) -> Option<[f32; 4]> {
+    let (x, y, w, h) = hud.unwrap_or((0, 0, rect.2, rect.3));
+    let free = wallpaper::free_area((rect.0 + x, rect.1 + y, w, h));
+    Some([(free.0 - rect.0) as f32, (free.1 - rect.1) as f32, (free.2 - rect.0) as f32, (free.3 - rect.1) as f32])
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_room(_rect: (i32, i32, i32, i32), _hud: Option<(i32, i32, i32, i32)>) -> Option<[f32; 4]> {
+    None
+}
+
 struct App {
     cli: Cli,
     /// Duvar kâğıdının ve tam ekranın gösterileceği ekran: biri ya da hepsi.
@@ -1226,6 +1252,10 @@ struct App {
     hidden: bool,
     left_tap: Tap,
     middle_tap: Tap,
+    /// Duvar kâğıdı modunda bilgi paneli, yoklanan fareyle tutuluyor mu?
+    polled_hold: bool,
+    /// Penceredeki imlecin şu anki biçimi.
+    hand: CursorIcon,
     saver_origin: Option<(f64, f64)>,
     check_t: Instant,
     covered: bool,
@@ -1346,6 +1376,8 @@ impl App {
             hidden: false,
             left_tap: Tap::default(),
             middle_tap: Tap::default(),
+            polled_hold: false,
+            hand: CursorIcon::Default,
             saver_origin: None,
             check_t: now,
             covered: false,
@@ -1572,12 +1604,15 @@ impl App {
         core.ui_scale = ui_scale;
         core.wallpaper = mode == Mode::Wallpaper;
         core.hud_area = hud_area;
+        core.room = if mode == Mode::Wallpaper { desktop_room(rect, hud_area) } else { None };
         core.cursor = None;
+        core.release_panel();
         if mode == Mode::Wallpaper {
             core.hud.help = core.hud.help.max(if self.cli.opts.help { 12.0 } else { 0.0 });
         }
         self.display_hz = display_rate(&window);
         self.win = Some(Win { window, surface, config, view_format, handle, rect, parts });
+        self.hand = CursorIcon::Default;
         self.mode = mode;
         self.last_input = Instant::now();
         self.hidden = false;
@@ -1676,10 +1711,26 @@ impl App {
         }
     }
 
+    /// Fare penceredeyken imlecin biçimi: bilgi panelinin üstünde tutan, panel taşınırken sıkan el.
+    fn show_hand(&mut self) {
+        let (Some(win), Some(core)) = (&self.win, &self.core) else { return };
+        let hand = if core.holds_panel() {
+            CursorIcon::Grabbing
+        } else if core.hud.over_panel(core.cursor) {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::Default
+        };
+        if hand != self.hand {
+            self.hand = hand;
+            win.window.set_cursor(hand);
+        }
+    }
+
     /// Kalıcı ayarlar: bir sonraki açılışta da aynı görünüm.
     fn save_settings(&self) {
         if let Some(core) = &self.core {
-            Settings { labels: core.hud.labels, panel: core.hud.panel, tod: core.tod(), place: core.place(), lang: self.cli.saved_lang, screen: self.cli.saved_screen }.save();
+            Settings { labels: core.hud.labels, panel: core.hud.panel, panel_at: core.hud.panel_at, tod: core.tod(), place: core.place(), lang: self.cli.saved_lang, screen: self.cli.saved_screen }.save();
         }
     }
 
@@ -1986,12 +2037,19 @@ impl App {
             // Linux: pencere, masaüstü katmanındaki yerini ve sırasını korur.
             #[cfg(target_os = "linux")]
             wallpaper::tend(handle);
+            // Masaüstünün paneli taşınmış, gizlenmiş ya da yeni eklenmiş olabilir.
+            if let Some(core) = self.core.as_mut().filter(|_| !self.covered) {
+                core.room = desktop_room(win.rect, core.hud_area);
+            }
         }
         let Some(core) = &mut self.core else { return };
         if self.covered {
             core.cursor = None;
             self.left_tap.update(false, None, now);
             self.middle_tap.update(false, None, now);
+            if core.release_panel() {
+                self.save_settings();
+            }
             return;
         }
         #[cfg(target_os = "macos")]
@@ -2007,7 +2065,7 @@ impl App {
         // penceresinin altındayken ve imleç o pencerenin üstündeyken yoklamayla gelir.
         #[cfg(target_os = "linux")]
         {
-            if pos.is_none() {
+            if pos.is_none() && !self.polled_hold {
                 if std::mem::take(&mut self.polled_cursor) {
                     core.cursor = None;
                 }
@@ -2018,8 +2076,25 @@ impl App {
             self.polled_cursor = true;
         }
         core.cursor = pos.map(|p| (p.0 as f32, p.1 as f32));
-        if let Some((x, y)) = self.left_tap.update(wallpaper::feed_button_down(), pos, now) {
+        let down = wallpaper::feed_button_down();
+        if self.polled_hold {
+            // Tutulan panel, imleç başka bir pencerenin üstünden geçerken de elde kalır.
+            if let (true, Some((x, y))) = (down, core.cursor) {
+                core.drag_panel(x, y);
+            }
+        } else if down && !self.left_tap.down {
+            self.polled_hold = core.cursor.is_some_and(|(x, y)| core.grab_panel(x, y));
+        }
+        // Panele basılan tuş yem atmaz.
+        if let Some((x, y)) = self.left_tap.update(down, pos.filter(|_| !self.polled_hold), now) {
             core.click(x as f32, y as f32, false);
+        }
+        if self.polled_hold && !down {
+            self.polled_hold = false;
+            if core.release_panel() {
+                self.save_settings();
+                return;
+            }
         }
         // Sağ tık masaüstünün kendi menüsünü açar; bu modda balıkları orta tık ürkütür.
         // On macOS, Option+left-click also startles the fish.
@@ -2505,13 +2580,22 @@ impl ApplicationHandler<UserEvent> for App {
                         el.exit();
                     }
                 } else if let Some(core) = &mut self.core {
-                    core.cursor = Some((position.x as f32, position.y as f32));
+                    let (x, y) = (position.x as f32, position.y as f32);
+                    core.cursor = Some((x, y));
+                    core.drag_panel(x, y);
+                    self.show_hand();
                 }
             }
             WindowEvent::CursorLeft { .. } => {
                 if let Some(core) = &mut self.core {
                     core.cursor = None;
                 }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if self.core.as_mut().is_some_and(|core| core.release_panel()) {
+                    self.save_settings();
+                }
+                self.show_hand();
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 if saver {
@@ -2520,6 +2604,7 @@ impl ApplicationHandler<UserEvent> for App {
                 } else if let Some(core) = &mut self.core {
                     if let Some((x, y)) = core.cursor {
                         match button {
+                            MouseButton::Left if core.grab_panel(x, y) => self.show_hand(),
                             MouseButton::Left => core.click(x, y, false),
                             MouseButton::Right | MouseButton::Middle => core.click(x, y, true),
                             _ => {}

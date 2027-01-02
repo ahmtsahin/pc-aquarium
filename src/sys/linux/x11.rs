@@ -39,6 +39,7 @@ x11rb::atom_manager! {
         _GTK_FRAME_EXTENTS,
         _NET_WM_STRUT_PARTIAL,
         _NET_WM_STRUT,
+        _NET_WORKAREA,
         _NET_SUPPORTING_WM_CHECK,
         _NET_SUPPORTED,
         _NET_WM_NAME,
@@ -299,19 +300,40 @@ pub fn covering_windows(own: Window) -> Vec<((i32, i32, i32, i32), bool)> {
 pub fn free_area(screen: Rect) -> (i32, i32, i32, i32) {
     let mut free = (screen.0, screen.1, screen.0 + screen.2, screen.1 + screen.3);
     let Some(s) = session() else { return free };
+    let a = &s.atoms;
     let Some((_, _, width, height)) = s.rect(s.root) else { return free };
-    for win in s.values(s.root, s.atoms._NET_CLIENT_LIST_STACKING) {
-        let mut strut = s.values(win, s.atoms._NET_WM_STRUT_PARTIAL);
-        if strut.len() < 4 {
-            strut = s.values(win, s.atoms._NET_WM_STRUT);
-        }
+    // Soruların hepsi birden gönderilir, yanıtlar sonra okunur: pencere başına beklenmez.
+    let ask = |win: Window, property: u32| s.conn.get_property(false, win, property, AtomEnum::ANY, 0, 12).ok();
+    let asked: Vec<_> = s.values(s.root, a._NET_CLIENT_LIST_STACKING).into_iter().map(|w| (w, ask(w, a._NET_WM_STRUT_PARTIAL), ask(w, a._NET_WM_STRUT))).collect();
+    for (win, partial, full) in asked {
+        let [partial, full] = [partial, full].map(|c| c.and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(|v| v.collect::<Vec<u32>>())).unwrap_or_default());
+        let strut = if partial.len() < 4 { full } else { partial };
         let Some(&[left, right, top, bottom]) = strut.get(..4) else { continue };
         // Panel yalnızca üstünde durduğu ekranda yer kaplar.
         if left | right | top | bottom != 0 && s.rect(win).is_some_and(|at| overlap(at, screen)) {
             free = reserve(free, [left, right, top, bottom].map(|v| v.min(65535) as i32), (width, height));
         }
     }
+    // GNOME, üst çubuğunu kendisi çizer: onun penceresi yoktur, kalan yer yalnızca kök pencerede yazar.
+    // Bu ölçü bütün ekranlar için tektir, o yüzden tek ekran varken kullanılır.
+    if (screen.2, screen.3) == (width, height) {
+        let desktop = s.values(s.root, a._NET_CURRENT_DESKTOP).first().copied().unwrap_or(0) as usize;
+        if let Some(&[x, y, w, h]) = s.values(s.root, a._NET_WORKAREA).get(desktop * 4..desktop * 4 + 4) {
+            free = within(free, (x as i32, y as i32, w as i32, h as i32));
+        }
+    }
     free
+}
+
+/// Boş yerin, pencere yöneticisinin bildirdiği çalışma alanı (x, y, genişlik, yükseklik) içinde kalan
+/// kısmı. Alan verilmemişse ya da ekranın yarısından azını bırakıyorsa ölçü yok sayılır.
+fn within(free: (i32, i32, i32, i32), area: Rect) -> (i32, i32, i32, i32) {
+    let cut = (free.0.max(area.0), free.1.max(area.1), free.2.min(area.0 + area.2), free.3.min(area.1 + area.3));
+    if (cut.2 - cut.0) * 2 >= free.2 - free.0 && (cut.3 - cut.1) * 2 >= free.3 - free.1 {
+        cut
+    } else {
+        free
+    }
 }
 
 /// Bir panelin ayırttığı yeri boş yerden çıkarır. Ölçüler (sol, sağ, üst, alt) ekranın değil, bütün
@@ -541,6 +563,18 @@ mod tests {
         assert_eq!(reserve(one, [0, 0, 0, 360 + 44], (4480, 1440)), (0, 0, 1920, 1036));
         // Sağdaki ekranın sol kenarındaki panel.
         assert_eq!(reserve((1920, 0, 4480, 1440), [1920 + 64, 0, 0, 0], (4480, 1440)), (1984, 0, 4480, 1440));
+    }
+
+    #[test]
+    fn a_reported_work_area_only_counts_when_it_makes_sense() {
+        let one = (0, 0, 1920, 1080);
+        // GNOME'un üst çubuğu; panelin zaten çıkarıldığı yer.
+        assert_eq!(within(one, (0, 32, 1920, 1048)), (0, 32, 1920, 1080));
+        assert_eq!(within((0, 38, 1920, 1080), (0, 38, 1920, 1042)), (0, 38, 1920, 1080));
+        // Boş, ters ya da ekranı neredeyse yok sayan ölçüler.
+        for wrong in [(0, 0, 0, 0), (0, 0, 300, 200), (3000, 0, 1920, 1080), (0, 0, -1, -1)] {
+            assert_eq!(within(one, wrong), one, "{wrong:?}");
+        }
     }
 
     #[test]

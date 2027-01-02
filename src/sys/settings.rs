@@ -4,7 +4,7 @@
 //! Açılışta başlatma, Windows'un bu iş için ayırdığı kullanıcıya özel kayıt anahtarına
 //! (HKCU\...\Run) tek bir değer yazar; yönetici izni gerekmez.
 
-use crate::hud::Labels;
+use crate::hud::{self, Labels};
 use crate::lang::Lang;
 use crate::scene::place::Place;
 use crate::sys::screens::Choice;
@@ -14,6 +14,8 @@ use std::path::PathBuf;
 pub struct Settings {
     pub labels: Labels,
     pub panel: bool,
+    /// Panelin yeri (bkz. `hud::HOME`).
+    pub panel_at: (f32, f32),
     /// Elle seçilmiş gün saati (0 sabah .. 3 gece); `None` = bilgisayarın saati.
     pub tod: Option<usize>,
     /// The background.
@@ -26,7 +28,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { labels: Labels::Big, panel: true, tod: None, place: Place::Reef, lang: None, screen: Choice::default() }
+        Settings { labels: Labels::Big, panel: true, panel_at: hud::HOME, tod: None, place: Place::Reef, lang: None, screen: Choice::default() }
     }
 }
 
@@ -54,6 +56,13 @@ pub fn folder() -> Option<PathBuf> {
     path().and_then(|p| p.parent().map(|dir| dir.to_path_buf()))
 }
 
+/// Panelin yeri, dosyadaki yazılışıyla: soldan ve üstten payı (0..1), virgülle ayrılmış.
+pub fn parse_place(text: &str) -> Option<(f32, f32)> {
+    let (x, y) = text.split_once(',')?;
+    let part = |t: &str| t.trim().parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+    Some((part(x)?, part(y)?))
+}
+
 impl Settings {
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
@@ -69,6 +78,7 @@ impl Settings {
                     }
                 }
                 "panel" => s.panel = value != "0",
+                "panel_at" => s.panel_at = parse_place(value).unwrap_or(hud::HOME),
                 "time" => s.tod = value.parse::<usize>().ok().filter(|i| *i < 4),
                 "scene" => s.place = Place::from_key(value).unwrap_or_default(),
                 "lang" => s.lang = Lang::from_code(value),
@@ -87,7 +97,8 @@ impl Settings {
         };
         let tod = self.tod.map(|i| i.to_string()).unwrap_or_else(|| "auto".to_string());
         let lang = self.lang.map(|l| l.code()).unwrap_or("auto");
-        format!("labels={labels}\npanel={}\ntime={tod}\nscene={}\nlang={lang}\nscreen={}\n", if self.panel { 1 } else { 0 }, self.place.key(), self.screen.to_text())
+        let (x, y) = self.panel_at;
+        format!("labels={labels}\npanel={}\npanel_at={x},{y}\ntime={tod}\nscene={}\nlang={lang}\nscreen={}\n", if self.panel { 1 } else { 0 }, self.place.key(), self.screen.to_text())
     }
 
     /// Dosya yoksa ya da okunamıyorsa varsayılanlar.
@@ -374,8 +385,8 @@ mod tests {
     fn settings_survive_a_round_trip() {
         for s in [
             Settings::default(),
-            Settings { labels: Labels::All, panel: false, tod: Some(3), place: Place::Deep, lang: Some(Lang::En), screen: Choice::All },
-            Settings { labels: Labels::Off, panel: true, tod: Some(0), place: Place::Kelp, lang: Some(Lang::Tr), screen: Choice::One(2) },
+            Settings { labels: Labels::All, panel: false, panel_at: (0.0, 1.0), tod: Some(3), place: Place::Deep, lang: Some(Lang::En), screen: Choice::All },
+            Settings { labels: Labels::Off, panel: true, panel_at: (0.3333, 0.0478), tod: Some(0), place: Place::Kelp, lang: Some(Lang::Tr), screen: Choice::One(2) },
         ] {
             assert_eq!(Settings::parse(&s.to_text()), s);
         }
@@ -386,14 +397,18 @@ mod tests {
             assert_eq!(Settings::parse(&s.to_text()), s);
         }
         // Eski sürümün yazdığı dosyada ekran satırı yoktur: ana ekran. The same for the background: the reef.
+        // Panelin yeri de yoktur: sağ üst köşe.
         let old = Settings::parse("labels=off\npanel=1\ntime=0\nlang=en\n");
-        assert_eq!((old.screen, old.place), (Choice::One(1), Place::Reef));
+        assert_eq!((old.screen, old.place, old.panel_at), (Choice::One(1), Place::Reef, hud::HOME));
     }
 
     #[test]
     fn damaged_settings_fall_back_to_defaults() {
         assert_eq!(Settings::parse(""), Settings::default());
         assert_eq!(Settings::parse("labels\ntime=99\npanel=yes\nlang=xx\nscreen=sol\nscene=moon\nunknown=1"), Settings::default());
+        for bad in ["", "0.5", "sol,üst", "1.5,0", "0,-0.1", "nan,0", "0,inf"] {
+            assert_eq!(Settings::parse(&format!("panel_at={bad}\n")), Settings::default(), "{bad}");
+        }
         // Tanınan satırlar, bozuk satırların yanında da okunur.
         assert_eq!(Settings::parse("çöp\npanel=0\n").panel, false);
     }

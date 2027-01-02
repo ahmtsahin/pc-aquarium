@@ -33,6 +33,8 @@ pub struct Options {
     pub place: Place,
     pub labels: Labels,
     pub panel: bool,
+    /// Panelin yeri (bkz. `hud::HOME`).
+    pub panel_at: (f32, f32),
     pub help: bool,
     /// İç çizim ölçeği (0.3..1); yoksa ekran boyutuna göre seçilir.
     pub scale: Option<f32>,
@@ -128,6 +130,15 @@ impl SceneScale {
     }
 }
 
+/// Bilgi panelinin fareyle tutulduğu an.
+struct Grab {
+    /// İmlecin, panelin sol üst köşesine uzaklığı.
+    offset: (f32, f32),
+    /// Tuşa basılan yer. Panel, imleç buradan biraz uzaklaşınca oynar: tıklarken kaymasın.
+    from: (f32, f32),
+    moved: bool,
+}
+
 pub struct Core {
     pub gpu: Gpu,
     pub renderer: Renderer,
@@ -152,6 +163,11 @@ pub struct Core {
     /// Yazıların yerleşeceği alan (pencere içi piksel: sol, üst, genişlik, yükseklik); `None` ise
     /// pencerenin tamamı. Birden çok ekrana yayılmış duvar kâğıdında ana ekrandır.
     pub hud_area: Option<(i32, i32, i32, i32)>,
+    /// Duvar kâğıdında masaüstünün kendi panellerinden (görev çubuğu) kalan yer: pencere içi piksel,
+    /// [sol, üst, sağ, alt]. Bilinmiyorsa ya da pencerenin altında panel kalmıyorsa `None`.
+    pub room: Option<[f32; 4]>,
+    /// Fareyle tutulan bilgi paneli.
+    grab: Option<Grab>,
     /// Dondurulmuşken zaman ilerlemez (duvar kâğıdı öz sınaması için).
     pub frozen: bool,
     scale: SceneScale,
@@ -184,6 +200,7 @@ impl Core {
         let mut hud = Hud::new();
         hud.labels = opts.labels;
         hud.panel = opts.panel;
+        hud.panel_at = opts.panel_at;
         if !opts.help {
             hud.help = 0.0;
         }
@@ -209,6 +226,8 @@ impl Core {
             wallpaper: false,
             wallpaper_keys: false,
             hud_area: None,
+            room: None,
+            grab: None,
             frozen: false,
             scale,
             lists: Vec::new(),
@@ -427,7 +446,8 @@ impl Core {
         let cam = self.camera();
         // Panelin üstündeyken arkasındaki balık seçilmez; imleç bir bayrağın üstündeyse o
         // ülkeye bağlı balıklar vurgulanır.
-        let over_panel = self.hud.over_panel(self.cursor);
+        // Panel taşınırken imleç, kenarda duran panelin dışına çıkabilir: o sırada da balık seçilmez.
+        let over_panel = self.grab.is_some() || self.hud.over_panel(self.cursor);
         self.world.jelly_hover = !over_panel && self.cursor.is_some_and(|c| self.world.over_jelly(&cam, c.0, c.1, w as f32, h as f32));
         self.world.hovered = if over_panel || self.world.jelly_hover { None } else { self.cursor.and_then(|c| self.world.pick(&cam, c.0, c.1, w as f32, h as f32)) };
         self.world.highlight = match self.hud.flag_hover {
@@ -445,6 +465,50 @@ impl Core {
             Some((x, y, aw, ah)) if aw >= 320 && ah >= 240 && x >= 0 && y >= 0 && x + aw <= w as i32 && y + ah <= h as i32 => [x as f32, y as f32, (x + aw) as f32, (y + ah) as f32],
             _ => [0.0, 0.0, w as f32, h as f32],
         }
+    }
+
+    /// Yazı alanının, masaüstünün kendi panellerinden kalan kısmı.
+    fn hud_room(&self, w: u32, h: u32) -> [f32; 4] {
+        let area = self.hud_rect(w, h);
+        let Some(free) = self.room else { return area };
+        let room = [area[0].max(free[0]), area[1].max(free[1]), area[2].min(free[2]), area[3].min(free[3])];
+        // Anlamsız bir ölçü yazıları köşeye sıkıştırmasın.
+        if room[2] - room[0] >= 320.0 && room[3] - room[1] >= 240.0 {
+            room
+        } else {
+            area
+        }
+    }
+
+    /// Sol tuşa basıldı. İmleç bilgi panelinin üstündeyse panel tutulur ve `true` döner.
+    pub fn grab_panel(&mut self, x: f32, y: f32) -> bool {
+        let Some(panel) = self.hud.panel_rect.filter(|_| self.hud.over_panel(Some((x, y)))) else { return false };
+        self.grab = Some(Grab { offset: (x - panel[0], y - panel[1]), from: (x, y), moved: false });
+        true
+    }
+
+    /// İmleç oynadı: tutulan panel onunla gider.
+    pub fn drag_panel(&mut self, x: f32, y: f32) {
+        let (w, h) = self.out_size();
+        let room = self.hud_room(w, h);
+        let Some(grab) = &mut self.grab else { return };
+        let slack = 4.0 * self.ui_scale;
+        grab.moved |= (x - grab.from.0).abs() > slack || (y - grab.from.1).abs() > slack;
+        if grab.moved {
+            self.hud.held = true;
+            self.hud.move_panel(room, self.ui_scale, x - grab.offset.0, y - grab.offset.1);
+        }
+    }
+
+    /// Sol tuş bırakıldı. Panel taşındıysa `true` döner: yeni yeri kaydedilmelidir.
+    pub fn release_panel(&mut self) -> bool {
+        self.hud.held = false;
+        self.grab.take().is_some_and(|g| g.moved)
+    }
+
+    /// Panel şu an fareyle tutuluyor mu?
+    pub fn holds_panel(&self) -> bool {
+        self.grab.is_some()
     }
 
     /// Ekran görüntüsü için: ilk veriyi bekler, sonra balıklar yerleşsin diye zamanı ileri sarar.
@@ -481,6 +545,7 @@ impl Core {
             w: ow as f32,
             h: oh as f32,
             area: self.hud_rect(ow, oh),
+            room: self.hud_room(ow, oh),
             scale: self.ui_scale,
             cursor: self.cursor,
             bright: self.place.bright(),

@@ -157,6 +157,7 @@ clock like the reef does, except for the deep sea: it is always dark there.
   network speeds (↓ received, ↑ sent), process and connection counts, and the busiest countries.
   Windows and Linux count physical adapters to avoid counting the same traffic twice.
   On macOS, the panel counts numbered `en` interfaces such as `en0` for Wi-Fi and Ethernet.
+  Drag it with the mouse to wherever you like; it stays there.
 - **Little notices** tell you which program just joined the tank and which one swam away.
 
 ### The jellyfish is your GPU
@@ -297,8 +298,10 @@ expected to behave; reports from real desktops are welcome.
 | <kbd>G</kbd> | Next language |
 | <kbd>Esc</kbd> | Quit |
 
-**Mouse:** left click feeds, right click startles, hovering shows details. As a wallpaper the
-right click opens the desktop's own menu, so there middle click (or <kbd>Option</kbd>+click on macOS) startles.
+**Mouse:** left click feeds, right click startles, hovering shows details, dragging the system
+panel moves it. As a wallpaper the right click opens the desktop's own menu, so there middle click
+(or <kbd>Option</kbd>+click on macOS) startles. The desktop also draws its own selection rectangle
+while you drag the panel there.
 
 In wallpaper mode the window gets no keyboard, so everything is in the menu of **the fish icon
 in the notification area / menu bar / system tray**: wallpaper mode, fullscreen, screen, panel, labels, time of day,

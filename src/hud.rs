@@ -36,6 +36,57 @@ pub enum ToastKind {
 
 const TOAST_LIFE: f32 = 5.5;
 
+/// Panelin, kullanıcı onu taşımadıkça durduğu yer: sağ üst köşe.
+///
+/// Yer, panelin oynayabileceği payın oranıdır: soldan ve üstten, 0..1. Böylece ekran, dil ya da
+/// paneldeki satırlar değişince de panel ekranda ve bırakıldığı kenarda kalır.
+pub const HOME: (f32, f32) = (1.0, 0.0);
+
+/// Panelin, yerleştiği alanın kenarlarına bıraktığı boşluk (ölçeklenmemiş piksel).
+const EDGE: f32 = 20.0;
+
+/// Verilen yerdeki panelin sol üst köşesi. `room` [sol, üst, sağ, alt], `size` panelin boyutudur.
+fn corner(room: [f32; 4], size: (f32, f32), edge: f32, at: (f32, f32)) -> (f32, f32) {
+    let between = |lo: f32, hi: f32, t: f32| lo * (1.0 - t) + hi * t;
+    (between(room[0] + edge, room[2] - size.0 - edge, at.0), between(room[1] + edge, room[3] - size.1 - edge, at.1))
+}
+
+/// `corner`ın tersi: sol üst köşesi (x, y) olsun istenen panelin yeri, alanın içinde kalacak biçimde.
+fn share(room: [f32; 4], size: (f32, f32), edge: f32, x: f32, y: f32) -> (f32, f32) {
+    let part = |lo: f32, hi: f32, v: f32, home: f32| if hi > lo { (((v - lo) / (hi - lo)).clamp(0.0, 1.0) * 1e4).round() / 1e4 } else { home };
+    (part(room[0] + edge, room[2] - size.0 - edge, x, HOME.0), part(room[1] + edge, room[3] - size.1 - edge, y, HOME.1))
+}
+
+/// Dikdörtgenlerden birine binen bir yazıyı onların üst yanına (`up`) ya da altına kaydırır; yazının
+/// yeni üst kenarını verir.
+fn clear_of(blocks: [Option<[f32; 4]>; 3], [x, mut y, w, h]: [f32; 4], gap: f32, up: bool) -> f32 {
+    // Birinden kaçan yazı bitişiğindekine rastlayabilir: hepsine yeniden bakılır.
+    for [bx, by, bw, bh] in blocks.iter().chain(&blocks).chain(&blocks).flatten() {
+        if x < bx + bw && *bx < x + w && y < by + bh && *by < y + h {
+            y = if up { by - gap - h } else { by + bh + gap };
+        }
+    }
+    y
+}
+
+/// Paneldeki bir bayraktan açılan kartın sol üst köşesi. Kart paneli örtmez: altına, orada yer
+/// yoksa üstüne, o da yoksa yanına açılır.
+fn beside(panel: [f32; 4], w: f32, h: f32, gap: f32, room: [f32; 4]) -> (f32, f32) {
+    let [px, py, pw, ph] = panel;
+    let right = px + pw * 0.5 > (room[0] + room[2]) * 0.5;
+    let inside = |x: f32| x.min(room[2] - w - 8.0).max(room[0] + 8.0);
+    // Panelin yakın olduğu kenara hizalanır; panelden geniş kart ekranın ortasına doğru uzar.
+    let x = inside(if right { px + pw - w } else { px });
+    let (below, above) = (py + ph + gap, py - gap - h);
+    if below + h + 8.0 <= room[3] {
+        (x, below)
+    } else if above >= room[1] + 8.0 {
+        (x, above)
+    } else {
+        (inside(if right { px - gap - w } else { px + pw + gap }), below.min(room[3] - h - 8.0).max(room[1] + 8.0))
+    }
+}
+
 /// Paneldeki bayrak satırında imlecin üstünde durduğu şey.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FlagHover {
@@ -109,6 +160,10 @@ pub struct Hud {
     pub flag_hover: Option<FlagHover>,
     /// Bayrak kartının son çizildiği yer; etiketler bunun altına yazılmaz.
     card_rect: Option<[f32; 4]>,
+    /// Panelin yeri (bkz. `HOME`).
+    pub panel_at: (f32, f32),
+    /// Panel şu an fareyle tutuluyor mu?
+    pub held: bool,
 }
 
 /// Bir karenin çizimi için gerekenler.
@@ -120,6 +175,9 @@ pub struct View<'a> {
     /// Panelin, bildirimlerin ve yardım satırının yerleştiği alan: [sol, üst, sağ, alt].
     /// Olağan durumda pencerenin tamamıdır; birden çok ekrana yayılmış akvaryumda ana ekrandır.
     pub area: [f32; 4],
+    /// Bu alanın, masaüstünün kendi panellerinden (görev çubuğu) kalan kısmı. Duvar kâğıdı onların
+    /// altına da uzanır; yazılar uzanmamalıdır.
+    pub room: [f32; 4],
     pub scale: f32,
     pub cursor: Option<(f32, f32)>,
     /// Su çok mu parlak (bkz. `Place::bright`)? Öyleyse ad etiketlerinin kenarı koyulaştırılır.
@@ -184,7 +242,19 @@ fn load_color(frac: f32) -> Color {
 
 impl Hud {
     pub fn new() -> Hud {
-        Hud { lang: lang::current(), labels: Labels::Big, panel: true, help: 14.0, toasts: Vec::new(), notice: None, panel_rect: None, flag_hover: None, card_rect: None }
+        Hud { lang: lang::current(), labels: Labels::Big, panel: true, help: 14.0, toasts: Vec::new(), notice: None, panel_rect: None, flag_hover: None, card_rect: None, panel_at: HOME, held: false }
+    }
+
+    /// Paneli, sol üst köşesi (x, y) olacak biçimde taşır; panel alanın dışına çıkmaz.
+    pub fn move_panel(&mut self, room: [f32; 4], scale: f32, x: f32, y: f32) {
+        if let Some([_, _, w, h]) = self.panel_rect {
+            self.panel_at = share(room, (w, h), EDGE * scale, x, y);
+        }
+    }
+
+    /// Panelin ve açık bayrak kartının yeri: kısa süreli yazılar bunların üstüne binmez.
+    fn blocks(&self) -> [Option<[f32; 4]>; 3] {
+        [self.panel_rect, self.card_rect, None]
     }
 
     /// Metnin panelin dilindeki karşılığı.
@@ -440,9 +510,8 @@ impl Hud {
     }
 
     /// Bir ülkenin kartı: o ülkeye bağlı programlar ve bağlantı sayıları.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_country_card(&self, p: &mut Painter, flags: &mut FlagAtlas, v: &View, right: f32, top: f32, min_w: f32, code: u16) -> [f32; 4] {
-        let s = v.scale;
+    fn draw_country_card(&self, p: &mut Painter, flags: &mut FlagAtlas, v: &View, panel: [f32; 4], code: u16) -> [f32; 4] {
+        let (s, min_w) = (v.scale, panel[2]);
         let list = programs_for(&v.world.snapshot, code);
         let total: u32 = list.iter().map(|x| x.1).sum();
         let (pad, small, big, tiny) = (14.0 * s, 12.5 * s, 14.5 * s, 11.0 * s);
@@ -461,8 +530,7 @@ impl Hud {
         inner = inner.max(p.measure(tiny, false, hint));
         let w = (inner + pad * 2.0).clamp(min_w, (420.0 * s).max(min_w));
         let h = pad + head + 10.0 * s + rows as f32 * row + if extra > 0 { row } else { 0.0 } + 5.0 * s + p.line_height(tiny) + pad - 4.0 * s;
-        let x = (right - w).max(v.area[0] + 8.0);
-        let y = top.min(v.area[3] - h - 8.0).max(v.area[1] + 8.0);
+        let (x, y) = beside(panel, w, h, 8.0 * s, v.room);
         card(p, x, y, w, h, s);
 
         let cell = flags.cell(code);
@@ -494,9 +562,8 @@ impl Hud {
     }
 
     /// "+N" kartı: satıra sığmayan ülkeler.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_more_card(&self, p: &mut Painter, flags: &mut FlagAtlas, v: &View, right: f32, top: f32, min_w: f32, rest: &[(u16, u32)]) -> [f32; 4] {
-        let s = v.scale;
+    fn draw_more_card(&self, p: &mut Painter, flags: &mut FlagAtlas, v: &View, panel: [f32; 4], rest: &[(u16, u32)]) -> [f32; 4] {
+        let (s, min_w) = (v.scale, panel[2]);
         let (pad, small, big) = (14.0 * s, 12.5 * s, 14.5 * s);
         let size = 18.0 * s;
         let row = size.max(p.line_height(small)) + 5.0 * s;
@@ -511,8 +578,7 @@ impl Hud {
         }
         let w = (inner + pad * 2.0).clamp(min_w, (420.0 * s).max(min_w));
         let h = pad + p.line_height(big) + 10.0 * s + rows as f32 * row + if extra > 0 { p.line_height(small) } else { 0.0 } + pad - 6.0 * s;
-        let x = (right - w).max(v.area[0] + 8.0);
-        let y = top.min(v.area[3] - h - 8.0).max(v.area[1] + 8.0);
+        let (x, y) = beside(panel, w, h, 8.0 * s, v.room);
         card(p, x, y, w, h, s);
 
         p.text(x + pad, y + pad - 3.0 * s, big, true, rgba(WHITE, 1.0), title);
@@ -559,8 +625,6 @@ impl Hud {
         let s = v.scale;
         let snap = &v.world.snapshot;
         let (pw, pad) = (self.panel_width(p, v), 15.0 * s);
-        let x = v.area[2] - pw - 20.0 * s;
-        let y = v.area[1] + 20.0 * s;
         let inner = pw - pad * 2.0;
 
         let totals = country_totals(snap);
@@ -571,6 +635,11 @@ impl Hud {
         let gauges = if snap.gpu.is_some() { 4.0 } else { 2.0 };
         let net_h = if snap.traffic.is_some() { row + 6.0 * s } else { 0.0 };
         let ph = pad + row + 9.0 * s + (row + 10.0 * s) * gauges + net_h + 6.0 * s + row + flag_h + pad - 2.0 * s;
+        let (x, y) = corner(v.room, (pw, ph), EDGE * s, self.panel_at);
+        if self.held {
+            // Masaüstünde imlecin biçimi değiştirilemez: tutulan paneli parlak bir kenar gösterir.
+            p.rect(x - 2.5 * s, y - 2.5 * s, pw + 5.0 * s, ph + 5.0 * s, 14.5 * s, rgba(ACCENT, 0.8));
+        }
         card(p, x, y, pw, ph, s);
 
         let mut cy = y + pad - 2.0 * s;
@@ -631,7 +700,7 @@ impl Hud {
             let size = 22.0 * s;
             let items = self.flag_layout(p, x + pad, size, &totals, 6, inner - 24.0 * s, s);
             shown = items.iter().filter(|i| matches!(i.kind, FlagHover::Country(_))).count();
-            if let Some((mx, my)) = v.cursor {
+            if let Some((mx, my)) = v.cursor.filter(|_| !self.held) {
                 // Bayraklar küçük hedeflerdir: çevrelerinde biraz pay bırakılır.
                 let m = 4.0 * s;
                 if my >= cy - m && my <= cy + size + m {
@@ -640,11 +709,12 @@ impl Hud {
             }
             self.flag_draw(p, flags, &items, cy, size, s, hover);
         }
-        self.panel_rect = Some([x, y, pw, ph]);
+        let panel = [x, y, pw, ph];
+        self.panel_rect = Some(panel);
         self.flag_hover = hover;
         self.card_rect = match hover {
-            Some(FlagHover::Country(code)) => Some(self.draw_country_card(p, flags, v, x + pw, y + ph + 8.0 * s, pw, code)),
-            Some(FlagHover::More) => Some(self.draw_more_card(p, flags, v, x + pw, y + ph + 8.0 * s, pw, &totals[shown.min(totals.len())..])),
+            Some(FlagHover::Country(code)) => Some(self.draw_country_card(p, flags, v, panel, code)),
+            Some(FlagHover::More) => Some(self.draw_more_card(p, flags, v, panel, &totals[shown.min(totals.len())..])),
             None => None,
         };
     }
@@ -776,21 +846,29 @@ impl Hud {
         }
     }
 
+    /// Bildirimlerin ve yardım satırının alt sınırı. Duvar kâğıdında görev çubuğunun üstünde kalırlar:
+    /// yeri bilinmiyorsa bir pay bırakılır, çubuk bundan kalınsa onun üstüne çıkılır.
+    fn bottom_line(v: &View) -> f32 {
+        (v.area[3] - (if v.wallpaper { 78.0 } else { 26.0 }) * v.scale).min(v.room[3] - 26.0 * v.scale)
+    }
+
     fn draw_toasts(&self, p: &mut Painter, v: &View) {
         let s = v.scale;
         let px = 13.0 * s;
         let h = 28.0 * s;
-        // Duvar kâğıdı modunda görev çubuğunun üstünde kalsın.
-        let mut y = v.area[3] - (if v.wallpaper { 78.0 } else { 26.0 }) * s - h;
+        let mut y = Self::bottom_line(v) - h;
         // Yardım satırı aynı hizada, ortada durur; uzun yazan dillerde sola kadar uzanır.
         // Görünürken bildirimler onun üstüne çıkar.
+        let mut blocks = self.blocks();
+        blocks[2] = self.help_line(p, v).map(|(_, _, line)| line);
         if self.help > 0.0 {
             y -= p.line_height(12.5 * s) + 12.0 * s + 8.0 * s;
         }
         for t in self.toasts.iter().rev() {
             let alpha = (t.age / 0.3).min(1.0) * ((TOAST_LIFE - t.age) / 0.8).clamp(0.0, 1.0);
             let w = p.measure(px, false, &t.text) + 46.0 * s;
-            let x = v.area[0] + 22.0 * s;
+            let x = v.room[0] + 22.0 * s;
+            y = clear_of(blocks, [x, y, w, h], 6.0 * s, true);
             p.rect(x, y, w, h, h * 0.5, rgba(0x05121F, 0.74 * alpha));
             let (sign, color) = match t.kind {
                 ToastKind::Joined => ("+", GREEN),
@@ -805,12 +883,12 @@ impl Hud {
         }
     }
 
-    fn draw_help(&self, p: &mut Painter, v: &View) {
+    /// Yardım satırı görünüyorsa metni, yazı boyu ve kapladığı yer.
+    fn help_line(&self, p: &mut Painter, v: &View) -> Option<(&'static str, f32, [f32; 4])> {
         if self.help <= 0.0 {
-            return;
+            return None;
         }
         let s = v.scale;
-        let alpha = (self.help / 1.2).min(1.0);
         let text = self.t(match (v.wallpaper, v.keys) {
             (true, true) => Msg::HelpWallpaperKeys,
             (true, false) => Msg::HelpWallpaper,
@@ -818,16 +896,23 @@ impl Hud {
         });
         let mut px = 12.5 * s;
         let mut w = p.measure(px, false, text);
-        let room = v.area[2] - v.area[0];
+        let room = v.room[2] - v.room[0];
         if w > room - 60.0 {
             px *= (room - 60.0) / w;
             w = p.measure(px, false, text);
         }
         let h = p.line_height(px) + 12.0 * s;
-        let x = v.area[0] + (room - w) * 0.5;
-        let y = v.area[3] - (if v.wallpaper { 78.0 } else { 26.0 }) * s - h;
-        p.rect(x - 16.0 * s, y, w + 32.0 * s, h, h * 0.5, rgba(0x05121F, 0.7 * alpha));
-        p.text(x, y + 6.0 * s, px, false, rgba(WHITE, 0.92 * alpha), text);
+        let x = v.room[0] + (room - w) * 0.5 - 16.0 * s;
+        let w = w + 32.0 * s;
+        Some((text, px, [x, clear_of(self.blocks(), [x, Self::bottom_line(v) - h, w, h], 10.0 * s, true), w, h]))
+    }
+
+    fn draw_help(&self, p: &mut Painter, v: &View) {
+        let Some((text, px, [x, y, w, h])) = self.help_line(p, v) else { return };
+        let s = v.scale;
+        let alpha = (self.help / 1.2).min(1.0);
+        p.rect(x, y, w, h, h * 0.5, rgba(0x05121F, 0.7 * alpha));
+        p.text(x + 16.0 * s, y + 6.0 * s, px, false, rgba(WHITE, 0.92 * alpha), text);
     }
 
     fn draw_notice(&self, p: &mut Painter, v: &View) {
@@ -837,8 +922,8 @@ impl Hud {
         let px = 14.0 * s;
         let w = p.measure(px, true, text);
         let h = p.line_height(px) + 14.0 * s;
-        let x = v.area[0] + (v.area[2] - v.area[0] - w) * 0.5;
-        let y = v.area[1] + 26.0 * s;
+        let x = v.room[0] + (v.room[2] - v.room[0] - w) * 0.5;
+        let y = clear_of(self.blocks(), [x - 18.0 * s, v.room[1] + 26.0 * s, w + 36.0 * s, h], 10.0 * s, false);
         p.rect(x - 18.0 * s, y, w + 36.0 * s, h, h * 0.5, rgba(0x05121F, 0.78 * alpha));
         p.text(x, y + 7.0 * s, px, true, rgba(WHITE, 0.97 * alpha), text);
     }
@@ -936,7 +1021,7 @@ mod tests {
         let hud = Hud { labels: Labels::All, ..Hud::new() };
         let mut letters = |bright: bool| {
             p.begin();
-            hud.draw_clean(&mut p, &View { world: &world, cam: &cam, w: 1280.0, h: 720.0, area: [0.0, 0.0, 1280.0, 720.0], scale: 1.0, cursor: None, bright, hour: 13.0, tod: "", demo: true, wallpaper: false, keys: false });
+            hud.draw_clean(&mut p, &View { world: &world, cam: &cam, w: 1280.0, h: 720.0, area: [0.0, 0.0, 1280.0, 720.0], room: [0.0, 0.0, 1280.0, 720.0], scale: 1.0, cursor: None, bright, hour: 13.0, tod: "", demo: true, wallpaper: false, keys: false });
             p.verts.len()
         };
         let (deep, reef) = (letters(false), letters(true));
@@ -961,7 +1046,7 @@ mod tests {
         let cam = Camera::new(16.0 / 9.0, 3.0);
         let mut flags = FlagAtlas::new();
         fn view<'a>(world: &'a World, cam: &'a Camera) -> View<'a> {
-            View { world, cam, w: 1280.0, h: 720.0, area: [0.0, 0.0, 1280.0, 720.0], scale: 1.0, cursor: Some((640.0, 360.0)), bright: false, hour: 13.0, tod: "", demo: true, wallpaper: false, keys: false }
+            View { world, cam, w: 1280.0, h: 720.0, area: [0.0, 0.0, 1280.0, 720.0], room: [0.0, 0.0, 1280.0, 720.0], scale: 1.0, cursor: Some((640.0, 360.0)), bright: false, hour: 13.0, tod: "", demo: true, wallpaper: false, keys: false }
         }
         let bytes = |p: &Painter| bytemuck::cast_slice::<_, u8>(&p.verts).to_vec();
         for labels in [Labels::Big, Labels::All, Labels::Off] {
@@ -986,6 +1071,56 @@ mod tests {
             // Görüntü almak ekrandaki paneli etkilemez.
             assert_eq!(busy.panel_rect, panel);
         }
+    }
+
+    /// Panel taşınmadıkça sağ üst köşededir; taşınınca alanın içinde kalır ve bırakıldığı yere döner.
+    #[test]
+    fn the_panel_stays_inside_its_area_and_where_it_was_left() {
+        let (room, size, edge) = ([0.0, 0.0, 1280.0, 720.0], (272.0, 230.0), 20.0);
+        assert_eq!(corner(room, size, edge, HOME), (988.0, 20.0));
+        for (x, y) in [(20.0, 20.0), (400.0, 300.0), (988.0, 470.0), (123.0, 77.0)] {
+            let (cx, cy) = corner(room, size, edge, share(room, size, edge, x, y));
+            assert!((cx - x).abs() < 0.2 && (cy - y).abs() < 0.2, "{x},{y} -> {cx},{cy}");
+        }
+        // Dışarı sürüklenen panel kenarda durur; sağ üst köşeye itilince her zamanki yerine döner.
+        assert_eq!(share(room, size, edge, -500.0, 5000.0), (0.0, 1.0));
+        assert_eq!(share(room, size, edge, 5000.0, -50.0), HOME);
+        // Başka boyutta bir ekranda ve masaüstünün panelleri varken de aynı köşede kalır.
+        assert_eq!(corner([64.0, 38.0, 2560.0, 1396.0], size, edge, (0.0, 1.0)), (84.0, 1146.0));
+        // Panelin sığmadığı bir pencerede oynatacak yer yoktur.
+        assert_eq!(share([0.0, 0.0, 250.0, 200.0], size, edge, 10.0, 10.0), HOME);
+    }
+
+    /// Panel nerede olursa olsun bayrak kartı ekranda kalır ve paneli örtmez.
+    #[test]
+    fn a_flag_card_opens_beside_the_panel_wherever_it_stands() {
+        let (room, size) = ([0.0, 38.0, 1920.0, 1080.0], (272.0, 230.0));
+        for at in [(0.0, 0.0), HOME, (0.0, 1.0), (1.0, 1.0), (0.5, 0.5), (0.3, 0.9), (0.7, 0.4)] {
+            let (px, py) = corner(room, size, 20.0, at);
+            for (w, h) in [(300.0, 160.0), (420.0, 330.0), (420.0, 800.0)] {
+                let (x, y) = beside([px, py, size.0, size.1], w, h, 8.0, room);
+                assert!(x >= room[0] && y >= room[1] && x + w <= room[2] && y + h <= room[3], "{at:?} {w}x{h}: ekran dışında");
+                assert!(x + w <= px || x >= px + size.0 || y + h <= py || y >= py + size.1, "{at:?} {w}x{h}: panelin üstünde");
+            }
+        }
+        // Her zamanki yerinde: panelin hemen altında, sağ kenarına hizalı.
+        assert_eq!(beside([1628.0, 58.0, 272.0, 230.0], 300.0, 160.0, 8.0, room), (1600.0, 296.0));
+    }
+
+    #[test]
+    fn short_texts_move_out_of_the_panels_way() {
+        let panel = Some([100.0, 400.0, 272.0, 230.0]);
+        let text = |x: f32, y: f32| [x, y, 200.0, 28.0];
+        assert_eq!(clear_of([panel, None, None], text(120.0, 500.0), 6.0, true), 366.0);
+        assert_eq!(clear_of([panel, None, None], text(120.0, 500.0), 6.0, false), 636.0);
+        // Panelin üstünde bayrak kartı açıksa onun da üstüne çıkar; kart alttaysa ikisinin üstüne.
+        assert_eq!(clear_of([panel, Some([100.0, 200.0, 300.0, 192.0]), None], text(120.0, 500.0), 6.0, true), 166.0);
+        assert_eq!(clear_of([panel, Some([100.0, 638.0, 300.0, 192.0]), None], text(120.0, 700.0), 6.0, true), 366.0);
+        // Panelin üstüne kaçmış yardım satırına da binmez.
+        assert_eq!(clear_of([panel, None, Some([20.0, 362.0, 900.0, 28.0])], text(120.0, 500.0), 6.0, true), 328.0);
+        // Panelin yanındaki yazı yerinde kalır; panel gizliyse hepsi.
+        assert_eq!(clear_of([panel, None, None], text(400.0, 500.0), 6.0, true), 500.0);
+        assert_eq!(clear_of([None; 3], text(120.0, 500.0), 6.0, true), 500.0);
     }
 
     #[test]
